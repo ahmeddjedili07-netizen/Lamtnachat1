@@ -736,7 +736,7 @@ export function subscribePublicProfiles(
   onError?: (err: Error) => void
 ): Unsubscribe {
   const path = 'publicProfiles';
-  const q = query(collection(db, path), limit(80));
+  const q = query(collection(db, path), limit(200));
   return onSnapshot(
     q,
     (snap) => {
@@ -3074,9 +3074,30 @@ export async function fetchUserReceivedGiftStats(targetUid: string): Promise<{
 }> {
   if (!targetUid) return { gifts: [], supporters: [] };
   try {
-    const snap = await getDocs(
-      query(collection(db, 'giftDiamondCredits'), where('recipientUid', '==', targetUid), limit(100))
-    );
+    let snap;
+    try {
+      snap = await getDocs(
+        query(
+          collection(db, 'giftDiamondCredits'),
+          where('recipientUid', '==', targetUid),
+          orderBy('createdAt', 'desc'),
+          limit(200),
+        ),
+      );
+    } catch (indexErr) {
+      const code = (indexErr as { code?: string })?.code || '';
+      if (code === 'failed-precondition') {
+        snap = await getDocs(
+          query(
+            collection(db, 'giftDiamondCredits'),
+            where('recipientUid', '==', targetUid),
+            limit(200),
+          ),
+        );
+      } else {
+        throw indexErr;
+      }
+    }
     const giftMap = new Map<string, ReceivedGiftSummary>();
     const supporterMap = new Map<string, TopSupporterSummary>();
 
@@ -3345,7 +3366,7 @@ export function subscribeGlobalGiftCredits(
   const q = query(
     collection(db, 'giftDiamondCredits'),
     orderBy('createdAt', 'desc'),
-    limit(250),
+    limit(1500),
   );
   return onSnapshot(
     q,
@@ -3366,13 +3387,40 @@ export function subscribeRoomGiftCredits(
     onRows([]);
     return () => {};
   }
-  const q = query(
+  let cancelled = false;
+  let activeUnsub: Unsubscribe | null = null;
+  let usedFallback = false;
+
+  const attachFallback = () => {
+    if (cancelled || usedFallback) return;
+    usedFallback = true;
+    const fallbackQ = query(
+      collection(db, 'giftDiamondCredits'),
+      where('roomId', '==', roomId),
+      limit(2000),
+    );
+    activeUnsub = onSnapshot(
+      fallbackQ,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapGiftCreditDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        onRows(list);
+      },
+      (err) => {
+        console.error(`subscribeRoomGiftCredits(${roomId}) fallback failed:`, err);
+      },
+    );
+  };
+
+  const primaryQ = query(
     collection(db, 'giftDiamondCredits'),
     where('roomId', '==', roomId),
-    limit(250),
+    orderBy('createdAt', 'desc'),
+    limit(1500),
   );
-  return onSnapshot(
-    q,
+  activeUnsub = onSnapshot(
+    primaryQ,
     (snap) => {
       const list = snap.docs
         .map((d) => mapGiftCreditDoc(d.id, d.data() as Record<string, unknown>))
@@ -3380,9 +3428,20 @@ export function subscribeRoomGiftCredits(
       onRows(list);
     },
     (err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'failed-precondition') {
+        activeUnsub?.();
+        attachFallback();
+        return;
+      }
       console.error(`subscribeRoomGiftCredits(${roomId}) failed:`, err);
     },
   );
+
+  return () => {
+    cancelled = true;
+    activeUnsub?.();
+  };
 }
 
 

@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Crown, Eye, Flame, Mic, Sparkles, Trophy, UserRound, X } from 'lucide-react';
 import {
+  fetchPublicProfilesByIds,
   formatCompactScore,
   isTimestampInRankingPeriod,
+  mapPublicProfileToSocialUser,
   type GiftCreditLeaderboardRow,
   type RankingTimePeriod,
   type RoomMemberDoc,
@@ -57,15 +59,52 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
 }) => {
   const [tab, setTab] = useState<'wealth' | 'charm'>('wealth');
   const [period, setPeriod] = useState<Exclude<RankingTimePeriod, 'lastMonth'>>('daily');
+  const [extraUsers, setExtraUsers] = useState<SocialUser[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (open) {
+      setNowMs(Date.now());
+    }
+  }, [open, roomCredits.length]);
 
   const userById = useMemo(() => {
     const map = new Map<string, SocialUser>();
     users.forEach((u) => map.set(u.id, u));
+    extraUsers.forEach((u) => {
+      if (!map.has(u.id)) map.set(u.id, u);
+    });
     return map;
-  }, [users]);
+  }, [users, extraUsers]);
+
+  // Hydrate missing supporter/recipient profiles not yet in the room user list
+  useEffect(() => {
+    if (!open || roomCredits.length === 0) return;
+    const known = new Set<string>(users.map((u) => u.id));
+    extraUsers.forEach((u) => known.add(u.id));
+    if (currentProfile.id) known.add(currentProfile.id);
+    const missing = Array.from(
+      new Set(
+        roomCredits.flatMap((row) => [row.senderUid, row.recipientUid]),
+      ),
+    ).filter((uid) => uid && !known.has(uid));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void fetchPublicProfilesByIds(missing).then((fetched) => {
+      if (cancelled || fetched.length === 0) return;
+      const mapped = fetched.map((p) => mapPublicProfileToSocialUser(p, new Set()));
+      setExtraUsers((prev) => {
+        const seen = new Set(prev.map((u) => u.id));
+        const additions = mapped.filter((u) => !seen.has(u.id));
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, roomCredits, users, extraUsers, currentProfile.id]);
 
   const rankedTop20 = useMemo<RoomRankEntry[]>(() => {
-    const nowMs = Date.now();
     const totals = new Map<string, { score: number; fallbackName?: string }>();
 
     for (const row of roomCredits) {
@@ -109,7 +148,7 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
           socialUser: matched,
         };
       });
-  }, [roomCredits, tab, period, userById, currentProfile]);
+  }, [roomCredits, tab, period, userById, currentProfile, nowMs]);
 
   if (!open) return null;
 

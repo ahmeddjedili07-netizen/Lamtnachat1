@@ -6,6 +6,7 @@ import {
   increment,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -1047,7 +1048,22 @@ export async function spendCoinsForGiftInFirestore(params: {
         message: 'لم يتم العثور على محفظة الحساب في قاعدة البيانات',
       };
     }
-    console.error('spendCoinsForGiftInFirestore error:', err);
+    const code = (err as { code?: string })?.code || '';
+    console.error('spendCoinsForGiftInFirestore error:', code, err);
+    if (code === 'resource-exhausted' || msg.includes('Quota exceeded') || msg.includes('RESOURCE_EXHAUSTED')) {
+      return {
+        ok: false,
+        reason: 'error',
+        message: 'تم تجاوز حصة قاعدة البيانات مؤقتاً — أعد المحاولة بعد قليل',
+      };
+    }
+    if (code === 'permission-denied') {
+      return {
+        ok: false,
+        reason: 'error',
+        message: 'تم رفض عملية إرسال الهدية من صلاحيات السيرفر — تأكد من تسجيل الدخول وتحديث التطبيق',
+      };
+    }
     return {
       ok: false,
       reason: 'error',
@@ -1208,13 +1224,41 @@ export function subscribeUserReceivedDiamondCredits(
   onData: (items: FirestoreGiftDiamondCredit[]) => void,
   onError?: (err: Error) => void,
 ): Unsubscribe {
-  const q = query(
+  let cancelled = false;
+  let activeUnsub: Unsubscribe | null = null;
+  let usedFallback = false;
+
+  const attachFallback = () => {
+    if (cancelled || usedFallback) return;
+    usedFallback = true;
+    const fallbackQ = query(
+      collection(db, 'giftDiamondCredits'),
+      where('recipientUid', '==', uid),
+      limit(100),
+    );
+    activeUnsub = onSnapshot(
+      fallbackQ,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => ({ ...(d.data() as Omit<FirestoreGiftDiamondCredit, 'id'>), id: d.id }))
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        onData(list);
+      },
+      (err) => {
+        onError?.(err);
+        handleFirestoreError(err, OperationType.LIST, 'giftDiamondCredits');
+      },
+    );
+  };
+
+  const primaryQ = query(
     collection(db, 'giftDiamondCredits'),
     where('recipientUid', '==', uid),
-    limit(25),
+    orderBy('createdAt', 'desc'),
+    limit(100),
   );
-  return onSnapshot(
-    q,
+  activeUnsub = onSnapshot(
+    primaryQ,
     (snap) => {
       const list = snap.docs
         .map((d) => ({ ...(d.data() as Omit<FirestoreGiftDiamondCredit, 'id'>), id: d.id }))
@@ -1222,10 +1266,20 @@ export function subscribeUserReceivedDiamondCredits(
       onData(list);
     },
     (err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'failed-precondition') {
+        activeUnsub?.();
+        attachFallback();
+        return;
+      }
       onError?.(err);
       handleFirestoreError(err, OperationType.LIST, 'giftDiamondCredits');
     },
   );
+  return () => {
+    cancelled = true;
+    activeUnsub?.();
+  };
 }
 
 export async function updateDiamondExchangeStatus(

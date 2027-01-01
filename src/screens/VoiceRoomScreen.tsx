@@ -716,14 +716,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       if (localBroadcastIdsRef.current.has(ev.id)) return;
       if (ev.senderUid === profile.id) return;
       setMessages((prev) => [
-        ...prev,
+        ...prev.slice(-100),
         {
           id: `rev-${ev.id}`,
           sender: ev.senderName,
+          senderUid: ev.senderUid,
           senderAvatar: ev.senderAvatar,
           kind: 'gift',
           text: `أرسل ${ev.giftName}${ev.quantity > 1 ? ` ×${ev.quantity}` : ''}${ev.recipientName ? ` إلى ${ev.recipientName}` : ' إلى الغرفة'} (${ev.totalCoins.toLocaleString('en-US')} كونز)`,
           giftId: ev.giftId,
+          createdAtMs: ev.createdAt?.toMillis?.() ?? Date.now(),
         },
       ]);
       if (roomState.giftEffects) {
@@ -1232,12 +1234,15 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
         text: m.text,
         vipTier: isMe ? profile.vipTier : matched?.vipTier ?? m.senderVipTier,
         wealthLevel: isMe ? profile.wealthLevel : matched?.wealthLevel,
+        createdAtMs: m.createdAt?.toMillis?.() ?? Date.now(),
       };
     });
-    const localGiftAndWelcome = messages.filter(
-      (m) => m.id === 'rc-welcome' || m.kind === 'gift',
+    const welcome = messages.filter((m) => m.id === 'rc-welcome');
+    const localGifts = messages.filter((m) => m.kind === 'gift');
+    const combined = [...synced, ...localGifts].sort(
+      (a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0),
     );
-    return [...localGiftAndWelcome, ...synced];
+    return [...welcome, ...combined];
   }, [
     isFirestoreRoom,
     firestoreMessages,
@@ -1728,28 +1733,32 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
               prizeCoins: draw.prizeCoins,
             });
             setMessages((prev) => [
-              ...prev.slice(-80),
+              ...prev.slice(-100),
               {
                 id: `g-lky-${draw.drawId}`,
                 sender: profile.name,
+                senderUid: profile.id,
                 senderAvatar: profile.avatar,
                 kind: 'gift',
                 text: `فاز بمضاعف ×${draw.multiplier} من ${draw.giftName} (+${draw.prizeCoins.toLocaleString('en-US')} كونز)!`,
                 giftId: draw.giftId,
                 wealthLevel: profile.wealthLevel,
+                createdAtMs: Date.now(),
               },
             ]);
           } else if (job.tapNumber === 1) {
             setMessages((prev) => [
-              ...prev.slice(-80),
+              ...prev.slice(-100),
               {
                 id: `g-lky-${draw.drawId}`,
                 sender: profile.name,
+                senderUid: profile.id,
                 senderAvatar: profile.avatar,
                 kind: 'gift',
                 text: `أرسل ${draw.giftName}${job.qty > 1 ? ` ×${job.qty}` : ''} إلى ${job.recipientLabel}`,
                 giftId: draw.giftId,
                 wealthLevel: profile.wealthLevel,
+                createdAtMs: Date.now(),
               },
             ]);
           }
@@ -1776,7 +1785,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
               prizeCoins: draw.prizeCoins,
               drawId: draw.drawId,
             }).then((evId) => {
-              if (evId) localBroadcastIdsRef.current.add(evId);
+              if (evId) {
+                localBroadcastIdsRef.current.add(evId);
+              } else {
+                onToast('تعذر بث عرض الهدية لباقي الغرفة — تأكد من الاتصال');
+              }
             });
           }
         } else {
@@ -1824,7 +1837,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
               svgaUrl,
               imageUrl,
             }).then((evId) => {
-              if (evId) localBroadcastIdsRef.current.add(evId);
+              if (evId) {
+                localBroadcastIdsRef.current.add(evId);
+              } else {
+                onToast('تعذر بث عرض الهدية لباقي الغرفة — تأكد من الاتصال');
+              }
             });
           }
         }
@@ -1935,15 +1952,17 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
           session.gift.kind === 'image' ? session.gift.url : session.gift.previewUrl;
 
         setMessages((prev) => [
-          ...prev.slice(-80),
+          ...prev.slice(-100),
           {
             id: `g-${reqId}`,
             sender: profile.name,
+            senderUid: profile.id,
             senderAvatar: profile.avatar,
             kind: 'gift',
             text: `أرسل ${session.gift.name}${session.qty > 1 ? ` ×${session.qty}` : ''} إلى ${session.recipientLabel} (-${session.totalCoinsPerTap.toLocaleString('en-US')} كونز)`,
             giftId: session.gift.id,
             wealthLevel: profile.wealthLevel,
+            createdAtMs: Date.now(),
           },
         ]);
 
@@ -2158,7 +2177,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   );
 
   return (
-    <div className="relative isolate min-h-screen w-full overflow-hidden flex flex-col bg-[#120624]">
+    <div className="relative isolate h-[100dvh] min-h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-[#120624]">
       <input
         ref={roomCoverInputRef}
         type="file"
@@ -2475,7 +2494,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       )}
 
       {/* Room Top Bar */}
-      <header className="relative z-20 max-w-4xl w-full mx-auto px-4 pt-4 pb-2 flex items-center justify-between gap-3">
+      <header className="relative z-20 max-w-4xl w-full mx-auto px-2.5 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <AvatarCircle
             src={roomState.roomCover || APP_IMAGES.roomFriends}
@@ -2865,23 +2884,23 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
         </div>
       </div>
 
-      {/* Bottom Controls Bar */}
-      <div className="relative z-20 max-w-2xl w-full mx-auto px-4 pb-5 pt-2">
-        <div className="flex items-center gap-2">
-          <div className="flex-1 h-11 rounded-full bg-black/45 backdrop-blur-md border border-white/15 flex items-center px-3 gap-2">
+      {/* Bottom Controls Bar (fitted cleanly for all Android screen widths with safe-area inset) */}
+      <div className="relative z-20 max-w-2xl w-full mx-auto px-2.5 sm:px-4 pb-[max(0.85rem,env(safe-area-inset-bottom))] pt-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 w-full min-w-0">
+          <div className="flex-1 min-w-0 h-10 sm:h-11 rounded-full bg-black/45 backdrop-blur-md border border-white/15 flex items-center px-2.5 sm:px-3 gap-1.5 sm:gap-2 overflow-hidden">
             <input
               type="text"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSendMessage()}
               placeholder="فلنقل مرحبا..."
-              className="flex-1 bg-transparent text-sm text-white placeholder:text-white/50 focus:outline-none min-w-0"
+              className="flex-1 w-full min-w-0 bg-transparent text-xs sm:text-sm text-white placeholder:text-white/50 focus:outline-none"
             />
             <button
               type="button"
               onClick={handleSendMessage}
               aria-label="إرسال"
-              className="w-8 h-8 rounded-full bg-purple-600 hover:bg-purple-500 flex items-center justify-center text-white cursor-pointer shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-purple-600 hover:bg-purple-500 flex items-center justify-center text-white cursor-pointer shrink-0"
             >
               <Send className="w-3.5 h-3.5" />
             </button>
@@ -2899,40 +2918,40 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
               onToast(nextMuted ? 'تم كتم الميكروفون' : 'تم تشغيل الميكروفون');
             }}
             aria-label="التحكم بالمايك"
-            className={`w-11 h-11 rounded-full flex items-center justify-center border cursor-pointer shrink-0 ${
+            className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center border cursor-pointer shrink-0 ${
               myMuted
                 ? 'bg-rose-600/80 border-rose-300/60 text-white'
                 : 'bg-black/45 border-white/20 text-white hover:bg-black/65'
             }`}
           >
-            {myMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
+            {myMuted ? <MicOff className="w-4 h-4 sm:w-5 sm:h-5" /> : <Mic className="w-4 h-4 sm:w-5 sm:h-5" />}
           </button>
 
           <button
             type="button"
             onClick={() => setShowReactionTray(true)}
             aria-label="تفاعلات"
-            className="w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 border border-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-black/45 hover:bg-black/65 border border-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
           >
-            <Smile className="w-5 h-5" />
+            <Smile className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
 
           <button
             type="button"
             onClick={() => setShowGiftTray(true)}
             aria-label="إرسال هدية"
-            className="w-11 h-11 rounded-full bg-gradient-to-br from-[#F59E0B] via-[#D97706] to-[#92400E] border border-[#FEF08A]/70 flex items-center justify-center text-white shadow-[0_0_16px_rgba(245,158,11,0.5)] cursor-pointer shrink-0"
+            className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-gradient-to-br from-[#F59E0B] via-[#D97706] to-[#92400E] border border-[#FEF08A]/70 flex items-center justify-center text-white shadow-[0_0_16px_rgba(245,158,11,0.5)] cursor-pointer shrink-0"
           >
-            <Gift className="w-5 h-5" />
+            <Gift className="w-4 h-4 sm:w-5 sm:h-5" />
           </button>
 
           <button
             type="button"
             onClick={() => setShowToolsDrawer(true)}
             aria-label="إعدادات الغرفة"
-            className="relative w-11 h-11 rounded-full bg-black/45 hover:bg-black/65 border border-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
+            className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-black/45 hover:bg-black/65 border border-white/20 flex items-center justify-center text-white cursor-pointer shrink-0"
           >
-            <LayoutGrid className="w-5 h-5" />
+            <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5" />
             {totalInRoomMessagesBadge > 0 && (
               <span className="absolute -top-0.5 -left-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-extrabold flex items-center justify-center tabular-nums shadow">
                 {totalInRoomMessagesBadge > 99 ? '99+' : totalInRoomMessagesBadge}

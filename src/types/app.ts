@@ -233,6 +233,7 @@ export interface RoomChatMessage {
   vipTier?: number;
   wealthLevel?: number;
   giftId?: string;
+  createdAtMs?: number;
 }
 
 export interface RoomSettingsState {

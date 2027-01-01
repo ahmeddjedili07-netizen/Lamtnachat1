@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Crown, Flame, Heart, Sparkles, Trophy, UserRound, Users } from 'lucide-react';
 import royalLionsStageBg from '../assets/images/royal_leaderboard_lions_stage_1798674201336.jpg';
 import {
+  fetchPublicProfilesByIds,
   formatCompactScore,
   getSaudiPeriodResetCountdown,
   isTimestampInRankingPeriod,
@@ -77,6 +78,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   const [category, setCategory] = useState<LeaderboardCategory>('wealth');
   const [period, setPeriod] = useState<RankingTimePeriod>('weekly');
   const [giftCredits, setGiftCredits] = useState<GiftCreditLeaderboardRow[]>([]);
+  const [extraProfiles, setExtraProfiles] = useState<PublicProfileDoc[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Subscribe to real Firestore gift receipts so leaderboards update in real time!
@@ -93,8 +95,41 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   const profileMap = useMemo(() => {
     const map = new Map<string, PublicProfileDoc>();
     profiles.forEach((p) => map.set(p.uid, p));
+    extraProfiles.forEach((p) => {
+      if (!map.has(p.uid)) map.set(p.uid, p);
+    });
     return map;
-  }, [profiles]);
+  }, [profiles, extraProfiles]);
+
+  // Hydrate missing public profiles for senders, recipients & room hosts present in gift receipts
+  useEffect(() => {
+    if (giftCredits.length === 0) return;
+    const known = new Set<string>(profiles.map((p) => p.uid));
+    extraProfiles.forEach((p) => known.add(p.uid));
+    if (currentProfile.id) known.add(currentProfile.id);
+    const missing = Array.from(
+      new Set(
+        giftCredits.flatMap((row) => [
+          row.senderUid,
+          row.recipientUid,
+          row.roomId && row.roomId !== 'wallet' && row.roomId !== '__default__' ? row.roomId : '',
+        ]),
+      ),
+    ).filter((uid) => uid && !known.has(uid));
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void fetchPublicProfilesByIds(missing).then((fetched) => {
+      if (cancelled || fetched.length === 0) return;
+      setExtraProfiles((prev) => {
+        const seen = new Set(prev.map((p) => p.uid));
+        const additions = fetched.filter((p) => !seen.has(p.uid));
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [giftCredits, profiles, extraProfiles, currentProfile.id]);
 
   const roomMap = useMemo(() => {
     const map = new Map<string, RoomSummary>();
@@ -205,9 +240,13 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
         if (row.senderName && !prev.nameHints[row.senderUid]) {
           prev.nameHints[row.senderUid] = row.senderName;
         }
+        if (row.recipientName && !prev.nameHints[row.recipientUid]) {
+          prev.nameHints[row.recipientUid] = row.recipientName;
+        }
       } else {
         const hints: Record<string, string> = {};
         if (row.senderName) hints[row.senderUid] = row.senderName;
+        if (row.recipientName) hints[row.recipientUid] = row.recipientName;
         pairMap.set(pairKey, { uidA, uidB, score: row.diamondsAwarded, nameHints: hints });
       }
     }
