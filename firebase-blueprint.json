@@ -1,0 +1,1216 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private authenticated user account and unified wallet stored in Firestore (readable only by owner or verified admin/owner).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[0-9]{6,8}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phoneNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["email", "phone", "google"]
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin", "user"]
+        },
+        "banned": {
+          "type": "boolean"
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"]
+        },
+        "age": {
+          "type": "number"
+        },
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "coins": {
+          "type": "number"
+        },
+        "diamonds": {
+          "type": "number"
+        },
+        "vipPoints": {
+          "type": "number"
+        },
+        "vipTier": {
+          "type": "number"
+        },
+        "lastDiamondCreditId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastExchangeId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastAgencyCreditId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "authProvider", "role", "banned", "country", "coins", "diamonds", "vipPoints", "vipTier", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Non-PII public display profile used for discovery, rooms, and live leaderboards (contains zero email or phone fields).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "accountId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[0-9]{6,8}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "previousStaticPhotoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "animatedAvatarExpiresAt": {
+          "type": "number"
+        },
+        "animatedAvatarIsGif": {
+          "type": "boolean"
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "equippedFrameUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "equippedFrameKind": {
+          "type": "string",
+          "enum": ["svga", "video", "image"]
+        },
+        "equippedFrameName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "equippedFrameExpiresAt": {
+          "type": "number"
+        },
+        "equippedWaveUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "equippedWaveKind": {
+          "type": "string",
+          "enum": ["svga", "video", "image"]
+        },
+        "equippedEntryUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "equippedEntryKind": {
+          "type": "string",
+          "enum": ["svga", "video", "image"]
+        },
+        "equippedBubbleUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "equippedBubbleKind": {
+          "type": "string",
+          "enum": ["svga", "video", "image"]
+        },
+        "equippedBannerUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "equippedBannerKind": {
+          "type": "string",
+          "enum": ["svga", "video", "image"]
+        },
+        "ownedFramesCount": {
+          "type": "number"
+        },
+        "ownedVehiclesCount": {
+          "type": "number"
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["male", "female"]
+        },
+        "age": {
+          "type": "number"
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "vipTier": {
+          "type": "number"
+        },
+        "charmLevel": {
+          "type": "number"
+        },
+        "wealthLevel": {
+          "type": "number"
+        },
+        "cpScore": {
+          "type": "number"
+        },
+        "isOnline": {
+          "type": "boolean"
+        },
+        "currentRoomId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ownedRoomId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ownedRoomNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[0-9]{6,8}$"
+        },
+        "roomLocked": {
+          "type": "boolean"
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "country", "vipTier", "charmLevel", "wealthLevel", "cpScore", "isOnline", "roomLocked", "updatedAt"]
+    },
+    "VoiceRoom": {
+      "title": "VoiceRoom",
+      "description": "Real voice room created and owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "roomNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[0-9]{6,8}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 4
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Party", "Chat"]
+        },
+        "listeners": {
+          "type": "number"
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["gold", "violet", "emerald", "crimson", "sapphire", "amber"]
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "isLocked": {
+          "type": "boolean"
+        },
+        "coverUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "coverExpiresAt": {
+          "type": "number"
+        },
+        "backgroundUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "backgroundExpiresAt": {
+          "type": "number"
+        },
+        "micLayout": {
+          "type": "number"
+        },
+        "moderators": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "lockedSeats": {
+          "type": "array",
+          "items": { "type": "number" }
+        },
+        "textChatEnabled": {
+          "type": "boolean"
+        },
+        "micApprovalRequired": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "title", "hostId", "hostName", "country", "category", "listeners", "theme", "tag", "isLocked", "createdAt", "updatedAt"]
+    },
+    "RoomChatMessage": {
+      "title": "RoomChatMessage",
+      "description": "Real-time synced text or system message inside a voice room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderAccountId": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatar": { "type": "string", "maxLength": 1000 },
+        "senderVipTier": { "type": "number" },
+        "senderRole": { "type": "string", "enum": ["host", "mod", "guest"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "type": { "type": "string", "enum": ["chat", "join", "gift", "system"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderUid", "senderName", "text", "type", "createdAt"]
+    },
+    "RoomMicRequest": {
+      "title": "RoomMicRequest",
+      "description": "Real-time guest request to take an available mic seat, awaiting host or moderator approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountId": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatar": { "type": "string", "maxLength": 1000 },
+        "vipTier": { "type": "number" },
+        "frameUrl": { "type": "string", "maxLength": 1000 },
+        "frameKind": { "type": "string", "enum": ["svga", "video", "image"] },
+        "waveUrl": { "type": "string", "maxLength": 1000 },
+        "waveKind": { "type": "string", "enum": ["svga", "video", "image"] },
+        "seatNum": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "seatNum", "status", "createdAt", "updatedAt"]
+    },
+    "RoomBannedUser": {
+      "title": "RoomBannedUser",
+      "description": "Kicked and blacklisted user barred from re-entering a specific voice room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountId": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatar": { "type": "string", "maxLength": 1000 },
+        "reason": { "type": "string", "maxLength": 200 },
+        "bannedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "bannedByName": { "type": "string", "maxLength": 80 },
+        "bannedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "bannedByUid", "bannedAt"]
+    },
+    "RoomMember": {
+      "title": "RoomMember",
+      "description": "Real-time authenticated member currently present inside a voice room.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "accountId": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "joinedAt", "updatedAt"]
+    },
+    "AdminGrant": {
+      "title": "AdminGrant",
+      "description": "Delegated admin record managed exclusively by the verified owner email.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "RechargePackage": {
+      "title": "RechargePackage",
+      "description": "Official coin recharge package with exact VIP points (1,000 coins = 1 VIP point).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "order": {
+          "type": "number"
+        },
+        "coins": {
+          "type": "number"
+        },
+        "vipPoints": {
+          "type": "number"
+        },
+        "priceUsd": {
+          "type": "number"
+        },
+        "priceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": ["id", "order", "coins", "vipPoints", "priceUsd", "priceLabel", "active"]
+    },
+    "RechargeOrder": {
+      "title": "RechargeOrder",
+      "description": "Pending or processed agency coin recharge request linked to a verified user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "packageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "coins": {
+          "type": "number"
+        },
+        "vipPoints": {
+          "type": "number"
+        },
+        "priceUsd": {
+          "type": "number"
+        },
+        "priceLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["agency_request"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "userName", "packageId", "coins", "vipPoints", "priceUsd", "priceLabel", "channel", "status", "createdAt"]
+    },
+    "WalletInvoice": {
+      "title": "WalletInvoice",
+      "description": "Immutable invoice record inside the user's wallet subcollection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["recharge_request", "recharge", "exchange", "vip", "gift"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amountLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "deltaCoins": {
+          "type": "number"
+        },
+        "deltaVipPoints": {
+          "type": "number"
+        },
+        "deltaDiamonds": {
+          "type": "number"
+        },
+        "priceUsd": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "completed", "rejected"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "type", "title", "amountLabel", "status", "createdAt"]
+    },
+    "SocialRelation": {
+      "title": "SocialRelation",
+      "description": "Follow or block entry inside a user's private subcollection.",
+      "type": "object",
+      "properties": {
+        "targetUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "country": {
+          "type": "string",
+          "maxLength": 4
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["targetUid", "displayName", "createdAt"]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Official app configuration managed by the verified owner/admin.",
+      "type": "object",
+      "properties": {
+        "agencyName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "agencyId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "contactNote": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["updatedAt"]
+    },
+    "AccountIdReservation": {
+      "title": "AccountIdReservation",
+      "description": "Immutable unique numeric account ID reservation (6-8 digits only; 111141 strictly reserved for verified Ahmeddjedili07@gmail.com).",
+      "type": "object",
+      "properties": {
+        "accountId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[0-9]{6,8}$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["accountId", "uid", "createdAt"]
+    },
+    "RoomNumberReservation": {
+      "title": "RoomNumberReservation",
+      "description": "Immutable unique numeric Room ID reservation (6-8 digits, distinct from account ID) pointing to a user's canonical personal room.",
+      "type": "object",
+      "properties": {
+        "roomNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 8,
+          "pattern": "^[0-9]{6,8}$"
+        },
+        "roomId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "hostId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["roomNumber", "roomId", "hostId", "createdAt"]
+    },
+    "RoomSeatOccupant": {
+      "title": "RoomSeatOccupant",
+      "description": "Real-time authenticated user occupying a microphone seat in a voice room.",
+      "type": "object",
+      "properties": {
+        "seatNum": { "type": "number" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountId": { "type": "string", "minLength": 6, "maxLength": 8, "pattern": "^[0-9]{6,8}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatar": { "type": "string", "maxLength": 1000 },
+        "muted": { "type": "boolean" },
+        "reaction": { "type": "string", "maxLength": 24 },
+        "frameUrl": { "type": "string", "maxLength": 1000 },
+        "frameKind": { "type": "string", "enum": ["svga", "video", "image"] },
+        "waveUrl": { "type": "string", "maxLength": 1000 },
+        "waveKind": { "type": "string", "enum": ["svga", "video", "image"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["seatNum", "uid", "name", "muted", "joinedAt", "updatedAt"]
+    },
+    "LuckyGiftConfig": {
+      "title": "LuckyGiftConfig",
+      "description": "Owner-only Lucky Gifts probability and pricing configuration.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "winRatePercent": { "type": "number" },
+        "prices": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "winRatePercent", "prices", "updatedByUid", "updatedAt"]
+    },
+    "LuckyDraw": {
+      "title": "LuckyDraw",
+      "description": "Immutable Lucky Gift draw outcome and real winners audit log.",
+      "type": "object",
+      "properties": {
+        "drawId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestId": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderAvatar": { "type": "string", "maxLength": 1000 },
+        "recipientUids": { "type": "array" },
+        "recipientNames": { "type": "array" },
+        "recipientSeats": { "type": "array" },
+        "giftId": { "type": "string" },
+        "giftName": { "type": "string", "maxLength": 80 },
+        "unitPrice": { "type": "number" },
+        "quantity": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "winRateUsed": { "type": "number" },
+        "isWin": { "type": "boolean" },
+        "multiplier": { "type": "number" },
+        "prizeCoins": { "type": "number" },
+        "netCoinsDelta": { "type": "number" },
+        "serverSignature": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["drawId", "requestId", "roomId", "senderUid", "senderName", "recipientUids", "recipientNames", "recipientSeats", "giftId", "giftName", "unitPrice", "quantity", "totalCost", "winRateUsed", "isWin", "multiplier", "prizeCoins", "netCoinsDelta", "serverSignature", "createdAt"]
+    },
+    "GiftDiamondCredit": {
+      "title": "GiftDiamondCredit",
+      "description": "Immutable 1:1 receipt crediting diamonds to a real gift recipient (1 gift coin = 1 diamond).",
+      "type": "object",
+      "properties": {
+        "creditId": { "type": "string", "maxLength": 128 },
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "giftId": { "type": "string", "maxLength": 80 },
+        "giftName": { "type": "string", "maxLength": 80 },
+        "unitPrice": { "type": "number" },
+        "quantity": { "type": "number" },
+        "diamondsAwarded": { "type": "number" },
+        "sourceType": { "type": "string", "enum": ["gift", "lucky_gift"] },
+        "drawId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creditId", "senderUid", "recipientUid", "roomId", "giftId", "giftName", "unitPrice", "quantity", "diamondsAwarded", "sourceType", "createdAt"]
+    },
+    "DiamondExchange": {
+      "title": "DiamondExchange",
+      "description": "Diamond conversion record (50% to coins, or 50% + 50,000 bonus coins sent to recharge agency).",
+      "type": "object",
+      "properties": {
+        "exchangeId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["to_coins", "to_agency"] },
+        "diamondsSpent": { "type": "number" },
+        "halfCoins": { "type": "number" },
+        "bonusCoins": { "type": "number" },
+        "totalCoinsCredited": { "type": "number" },
+        "agencyName": { "type": "string", "maxLength": 80 },
+        "agencyAccountId": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pending", "completed", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["exchangeId", "userId", "mode", "diamondsSpent", "halfCoins", "bonusCoins", "totalCoinsCredited", "status", "createdAt"]
+    },
+    "PricingConfig": {
+      "title": "PricingConfig",
+      "description": "Owner-controlled live pricing for all gifts (basic, legendary, storage categories) and store sections/items.",
+      "type": "object",
+      "properties": {
+        "defaultGifts": { "type": "object" },
+        "legendaryGifts": { "type": "object" },
+        "categoryDefaults": { "type": "object" },
+        "storeSections": { "type": "object" },
+        "localFrames": { "type": "object" },
+        "vehicles": { "type": "object" },
+        "animatedAvatar": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["defaultGifts", "legendaryGifts", "categoryDefaults", "storeSections", "localFrames", "vehicles", "updatedByUid", "updatedAt"]
+    },
+    "MonthEndBonusConfig": {
+      "title": "MonthEndBonusConfig",
+      "description": "Owner-controlled month-end recharge cashback campaign (last 4 days of every month, default 20% bonus coins).",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bonusPercent": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "overrideActive": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "rulesText": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "bonusPercent", "durationDays", "overrideActive", "title", "rulesText", "updatedByUid", "updatedAt"]
+    },
+    "VipMonthEndBonusConfig": {
+      "title": "VipMonthEndBonusConfig",
+      "description": "Owner-controlled month-end VIP points bonus campaign (last 3 days of every month, default 100% extra VIP points).",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "bonusPercent": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "overrideActive": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "rulesText": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "bonusPercent", "durationDays", "overrideActive", "title", "rulesText", "updatedByUid", "updatedAt"]
+    },
+    "UserFollow": {
+      "title": "UserFollow",
+      "description": "Public non-PII follow edge between two authenticated users for real followers, following, and mutual friends.",
+      "type": "object",
+      "properties": {
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "followerName": { "type": "string", "maxLength": 80 },
+        "targetName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["followerUid", "targetUid", "createdAt"]
+    },
+    "SystemNotification": {
+      "title": "SystemNotification",
+      "description": "Per-user real system notification (e.g. new follower alert with follower name and avatar).",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["follow", "system"] },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fromAvatar": { "type": "string", "maxLength": 1000 },
+        "fromAccountId": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "fromUid", "fromName", "text", "read", "createdAt"]
+    },
+    "ProfileVisit": {
+      "title": "ProfileVisit",
+      "description": "Immutable timestamped profile visit event recorded each time another user views a profile.",
+      "type": "object",
+      "properties": {
+        "visitorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "visitorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "visitorAvatar": { "type": "string", "maxLength": 1000 },
+        "visitorAccountId": { "type": "string", "minLength": 6, "maxLength": 8 },
+        "visitorCountry": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "visitorVipTier": { "type": "number" },
+        "visitorFrameUrl": { "type": "string", "maxLength": 1000 },
+        "visitorFrameKind": { "type": "string", "enum": ["svga", "video", "image"] },
+        "visitedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visitorUid", "visitorName", "visitedAt"]
+    },
+    "DmThread": {
+      "title": "DmThread",
+      "description": "Real-time 1-to-1 private conversation thread between two authenticated users.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participantA": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participantB": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nameA": { "type": "string", "maxLength": 80 },
+        "nameB": { "type": "string", "maxLength": 80 },
+        "avatarA": { "type": "string", "maxLength": 1000 },
+        "avatarB": { "type": "string", "maxLength": 1000 },
+        "vipA": { "type": "number" },
+        "vipB": { "type": "number" },
+        "frameUrlA": { "type": "string", "maxLength": 1000 },
+        "frameUrlB": { "type": "string", "maxLength": 1000 },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastSenderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "unreadA": { "type": "number" },
+        "unreadB": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["threadId", "participantA", "participantB", "lastMessage", "lastSenderUid", "unreadA", "unreadB", "updatedAt"]
+    },
+    "DmMessage": {
+      "title": "DmMessage",
+      "description": "Immutable direct message (text, image, or voice recording) inside a 1-to-1 DM thread.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "image", "voice"] },
+        "text": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 1200 },
+        "audioUrl": { "type": "string", "maxLength": 1200 },
+        "audioDurationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "senderUid", "senderName", "type", "text", "createdAt"]
+    },
+    "RechargeAgencyConfig": {
+      "title": "RechargeAgencyConfig",
+      "description": "Owner-managed official 7-level recharge agency packages, timezone, and profit settings.",
+      "type": "object",
+      "properties": {
+        "timeZone": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "coinsPerUsd": { "type": "number" },
+        "targetProfitPercent": { "type": "number" },
+        "packageImmediateTargetPercent": { "type": "number" },
+        "packages": { "type": "array" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["timeZone", "coinsPerUsd", "targetProfitPercent", "packageImmediateTargetPercent", "packages", "updatedByUid", "updatedAt"]
+    },
+    "RechargeAgencyAccount": {
+      "title": "RechargeAgencyAccount",
+      "description": "Persistent activated recharge agency document keyed by owner Firebase UID.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountId": { "type": "string", "minLength": 6, "maxLength": 8, "pattern": "^[0-9]{6,8}$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "agencyName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "level": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "coinBalance": { "type": "number" },
+        "totalProfitsUsd": { "type": "number" },
+        "availableProfitsUsd": { "type": "number" },
+        "pendingWithdrawalsUsd": { "type": "number" },
+        "withdrawnUsd": { "type": "number" },
+        "totalPackagesPurchased": { "type": "number" },
+        "totalCoinsSold": { "type": "number" },
+        "totalTargetCoinsReceived": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "ownerName", "agencyName", "level", "status", "coinBalance", "totalProfitsUsd", "availableProfitsUsd", "pendingWithdrawalsUsd", "withdrawnUsd", "totalPackagesPurchased", "totalCoinsSold", "totalTargetCoinsReceived", "createdAt", "updatedAt"]
+    },
+    "RechargeAgencyLedgerEntry": {
+      "title": "RechargeAgencyLedgerEntry",
+      "description": "Immutable permanent financial ledger entry for agency coin sales, packages, targets, and withdrawals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agencyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agencyName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["package_purchase", "sale", "target_receive", "admin_add", "admin_deduct", "wallet_spend", "profit_credit", "withdrawal_request", "withdrawal_approved", "withdrawal_rejected"] },
+        "status": { "type": "string", "enum": ["completed", "pending", "rejected"] },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "recipientName": { "type": "string", "maxLength": 80 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "coinsAmount": { "type": "number" },
+        "usdAmount": { "type": "number" },
+        "packageLevel": { "type": "number" },
+        "baseCoins": { "type": "number" },
+        "bonusCoins": { "type": "number" },
+        "note": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestId", "agencyId", "agencyName", "type", "status", "senderUid", "senderName", "senderId", "recipientName", "recipientId", "coinsAmount", "usdAmount", "note", "createdAt"]
+    },
+    "RechargeAgencyRequest": {
+      "title": "RechargeAgencyRequest",
+      "description": "User request to activate a recharge agency or purchase an additional package.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "accountId": { "type": "string", "minLength": 6, "maxLength": 8, "pattern": "^[0-9]{6,8}$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "agencyName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "level": { "type": "number" },
+        "priceUsd": { "type": "number" },
+        "expectedBaseCoins": { "type": "number" },
+        "expectedBonusCoins": { "type": "number" },
+        "expectedTotalCoins": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestId", "userId", "ownerName", "agencyName", "level", "priceUsd", "expectedBaseCoins", "expectedBonusCoins", "expectedTotalCoins", "status", "createdAt", "updatedAt"]
+    },
+    "RechargeAgencyWithdrawal": {
+      "title": "RechargeAgencyWithdrawal",
+      "description": "Agency USD profit withdrawal request reviewed by verified owner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agencyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "agencyName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amountUsd": { "type": "number" },
+        "method": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "destination": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "requestId", "agencyId", "agencyName", "amountUsd", "method", "destination", "status", "createdAt", "updatedAt"]
+    },
+    "UploadedMedia": {
+      "title": "UploadedMedia",
+      "description": "Permanent user-uploaded avatar, animated GIF, room cover, or room background stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "contentType": { "type": "string", "minLength": 5, "maxLength": 64 },
+        "chunkCount": { "type": "number" },
+        "dataBase64": { "type": "string", "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerUid", "contentType", "chunkCount", "createdAt"]
+    },
+    "UploadedMediaChunk": {
+      "title": "UploadedMediaChunk",
+      "description": "Ordered base64 chunk for larger uploaded media (such as animated GIF avatars).",
+      "type": "object",
+      "properties": {
+        "index": { "type": "number" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dataBase64": { "type": "string", "minLength": 1, "maxLength": 700000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["index", "ownerUid", "dataBase64", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/accountIds/{accountId}": {
+      "schema": { "$ref": "#/entities/AccountIdReservation" },
+      "description": "Unique permanent numeric account ID reservations (6-8 digits; 111141 strictly reserved for owner)."
+    },
+    "/roomNumbers/{roomNumber}": {
+      "schema": { "$ref": "#/entities/RoomNumberReservation" },
+      "description": "Unique permanent numeric Room ID reservations (6-8 digits) for searching and opening each user's personal voice room."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private per-user account (real email, phone, UID, role, unified coin/diamond/VIP balance)."
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/WalletInvoice" },
+      "description": "Per-user invoice and recharge request log."
+    },
+    "/users/{userId}/follows/{targetUid}": {
+      "schema": { "$ref": "#/entities/SocialRelation" },
+      "description": "Per-user followed accounts."
+    },
+    "/users/{userId}/blocks/{targetUid}": {
+      "schema": { "$ref": "#/entities/SocialRelation" },
+      "description": "Per-user blocked accounts (blacklist)."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII public profile directory for leaderboards, rooms, and user search."
+    },
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/VoiceRoom" },
+      "description": "Real voice rooms created by authenticated users."
+    },
+    "/rooms/{roomId}/giftEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/VoiceRoom" },
+      "description": "Live immutable gift playback events broadcast inside a voice room."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminGrant" },
+      "description": "Delegated administrators managed only by Ahmeddjedili07@gmail.com."
+    },
+    "/rechargePackages/{packageId}": {
+      "schema": { "$ref": "#/entities/RechargePackage" },
+      "description": "Official 8 coin & VIP recharge packages managed by admin."
+    },
+    "/rechargeOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/RechargeOrder" },
+      "description": "Agency recharge orders awaiting admin approval."
+    },
+    "/rooms/{roomId}/seats/{seatId}": {
+      "schema": { "$ref": "#/entities/RoomSeatOccupant" },
+      "description": "Real-time authenticated mic seat occupants inside a voice room."
+    },
+    "/rooms/{roomId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/RoomMember" },
+      "description": "Real-time authenticated members inside a voice room for accurate listener counts."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/RoomChatMessage" },
+      "description": "Real-time synced text and system chat messages inside a voice room."
+    },
+    "/rooms/{roomId}/micRequests/{requesterUid}": {
+      "schema": { "$ref": "#/entities/RoomMicRequest" },
+      "description": "Real-time guest mic-up requests awaiting host or moderator approval."
+    },
+    "/rooms/{roomId}/banned/{targetUid}": {
+      "schema": { "$ref": "#/entities/RoomBannedUser" },
+      "description": "Room blacklist of kicked users blocked from re-entering until unbanned."
+    },
+    "/appConfig/luckyGifts": {
+      "schema": { "$ref": "#/entities/LuckyGiftConfig" },
+      "description": "Owner-only Lucky Gifts win probability and per-gift price settings."
+    },
+    "/appConfig/{docId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "Official platform configuration managed by owner/admin."
+    },
+    "/luckyDraws/{drawId}": {
+      "schema": { "$ref": "#/entities/LuckyDraw" },
+      "description": "Immutable Lucky Gift draw and real winners audit log."
+    },
+    "/giftDiamondCredits/{creditId}": {
+      "schema": { "$ref": "#/entities/GiftDiamondCredit" },
+      "description": "Immutable 1:1 gift coin -> diamond credit receipts."
+    },
+    "/diamondExchanges/{exchangeId}": {
+      "schema": { "$ref": "#/entities/DiamondExchange" },
+      "description": "Diamond exchange records (50% to coins, or 50% + 50,000 bonus to recharge agency)."
+    },
+    "/appConfig/pricing": {
+      "schema": { "$ref": "#/entities/PricingConfig" },
+      "description": "Owner-controlled live pricing for all gifts and store contents."
+    },
+    "/appConfig/monthEndBonus": {
+      "schema": { "$ref": "#/entities/MonthEndBonusConfig" },
+      "description": "Owner-controlled month-end 4-day recharge bonus event (default 20% extra coins)."
+    },
+    "/appConfig/vipMonthEndBonus": {
+      "schema": { "$ref": "#/entities/VipMonthEndBonusConfig" },
+      "description": "Owner-controlled month-end 3-day VIP points bonus event (default 100% extra VIP points)."
+    },
+    "/userFollows/{edgeId}": {
+      "schema": { "$ref": "#/entities/UserFollow" },
+      "description": "Global follow graph edges used to compute real followers, following, and mutual friends."
+    },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/SystemNotification" },
+      "description": "Per-user system inbox notifications (follow alerts with follower name and photo)."
+    },
+    "/publicProfiles/{userId}/visitors/{visitId}": {
+      "schema": { "$ref": "#/entities/ProfileVisit" },
+      "description": "Per-visit immutable profile visitor logs with exact server timestamp."
+    },
+    "/dmThreads/{threadId}": {
+      "schema": { "$ref": "#/entities/DmThread" },
+      "description": "Real-time 1-to-1 private conversation threads."
+    },
+    "/dmThreads/{threadId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/DmMessage" },
+      "description": "Immutable text, image, and voice messages inside a 1-to-1 private thread."
+    },
+    "/appConfig/rechargeAgency": {
+      "schema": { "$ref": "#/entities/RechargeAgencyConfig" },
+      "description": "Owner-controlled recharge agency 7-level packages, timezone, and profit configuration."
+    },
+    "/rechargeAgencies/{agencyId}": {
+      "schema": { "$ref": "#/entities/RechargeAgencyAccount" },
+      "description": "Persistent activated recharge agencies keyed by owner UID."
+    },
+    "/rechargeAgencyLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/RechargeAgencyLedgerEntry" },
+      "description": "Immutable permanent financial ledger for all recharge agency transactions."
+    },
+    "/rechargeAgencyRequests/{reqId}": {
+      "schema": { "$ref": "#/entities/RechargeAgencyRequest" },
+      "description": "User requests to activate a recharge agency or purchase packages."
+    },
+    "/rechargeAgencyWithdrawals/{wdId}": {
+      "schema": { "$ref": "#/entities/RechargeAgencyWithdrawal" },
+      "description": "Agency USD profit withdrawal requests."
+    },
+    "/uploadedMedia/{mediaId}": {
+      "schema": { "$ref": "#/entities/UploadedMedia" },
+      "description": "Permanent user-uploaded avatars, animated GIFs, room covers, and room backgrounds."
+    },
+    "/uploadedMedia/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/UploadedMediaChunk" },
+      "description": "Ordered chunks for larger user-uploaded media assets."
+    }
+  }
+}

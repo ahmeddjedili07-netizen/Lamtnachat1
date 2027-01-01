@@ -1,0 +1,484 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ConnectionState,
+  Room,
+  RoomEvent,
+  Track,
+  type Participant,
+  type RemoteTrack,
+  type RemoteTrackPublication,
+} from 'livekit-client';
+import { auth } from './firebase';
+
+export type LiveKitVoiceStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+
+interface UseLiveKitVoiceRoomOptions {
+  roomId: string;
+  displayName: string;
+  enabled: boolean;
+  isOnMicSeat: boolean;
+  isMuted: boolean;
+  onNotify?: (message: string) => void;
+}
+
+interface LiveKitTokenResponse {
+  ok?: boolean;
+  token?: string;
+  wsUrl?: string;
+  roomName?: string;
+  code?: string;
+  error?: string;
+}
+
+let sharedAudioContext: AudioContext | null = null;
+
+/**
+ * Unlocks Web Audio & mobile Safari/Chrome HTMLAudioElement playback inside a user gesture.
+ * Safe to call repeatedly — idempotent and silent.
+ */
+export async function unlockGlobalAudio(): Promise<boolean> {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (AudioCtx) {
+      if (!sharedAudioContext) {
+        sharedAudioContext = new AudioCtx();
+      }
+      if (sharedAudioContext.state === 'suspended') {
+        await sharedAudioContext.resume();
+      }
+      // Play a 1-sample silent buffer to firmly unlock iOS Safari audio output
+      const buffer = sharedAudioContext.createBuffer(1, 1, 22050);
+      const source = sharedAudioContext.createBufferSource();
+      source.buffer = buffer;
+      source.connect(sharedAudioContext.destination);
+      source.start(0);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function useLiveKitVoiceRoom({
+  roomId,
+  displayName,
+  enabled,
+  isOnMicSeat,
+  isMuted,
+  onNotify,
+}: UseLiveKitVoiceRoomOptions) {
+  const roomRef = useRef<Room | null>(null);
+  const audioSinkRef = useRef<HTMLDivElement | null>(null);
+  const notifyRef = useRef(onNotify);
+  const displayNameRef = useRef(displayName);
+  const configWarningShownRef = useRef(false);
+  const micPublishingRef = useRef<boolean | null>(null);
+
+  const [voiceStatus, setVoiceStatus] = useState<LiveKitVoiceStatus>('idle');
+  const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+
+  useEffect(() => {
+    notifyRef.current = onNotify;
+  }, [onNotify]);
+
+  useEffect(() => {
+    displayNameRef.current = displayName;
+  }, [displayName]);
+
+  const resumeAllAttachedAudio = useCallback(async () => {
+    const sink = audioSinkRef.current;
+    if (!sink) return;
+    const mediaElements = sink.querySelectorAll('audio, video');
+    await Promise.all(
+      Array.from(mediaElements).map(async (node) => {
+        if (node instanceof HTMLMediaElement) {
+          node.muted = false;
+          node.volume = 1;
+          try {
+            if (node.paused) {
+              await node.play();
+            }
+          } catch {
+            // Autoplay blocked until next user tap
+          }
+        }
+      }),
+    );
+  }, []);
+
+  const attachRemoteAudioTrack = useCallback((track: RemoteTrack) => {
+    if (track.kind !== Track.Kind.Audio) return;
+    if (!audioSinkRef.current) {
+      const container = document.createElement('div');
+      container.setAttribute('data-livekit-audio-sink', 'true');
+      // Keep 1px visible box (NOT 0x0 hidden) so iOS Safari does not suspend audio playback
+      container.style.position = 'fixed';
+      container.style.bottom = '0';
+      container.style.left = '0';
+      container.style.width = '1px';
+      container.style.height = '1px';
+      container.style.opacity = '0.001';
+      container.style.pointerEvents = 'none';
+      container.style.zIndex = '-1';
+      document.body.appendChild(container);
+      audioSinkRef.current = container;
+    }
+
+    // Avoid duplicate attachment of the same track SID
+    if (track.sid) {
+      const existing = audioSinkRef.current.querySelector(
+        `[data-lk-track-sid="${CSS.escape(track.sid)}"]`,
+      );
+      if (existing) {
+        if (existing instanceof HTMLMediaElement) {
+          existing.muted = false;
+          existing.volume = 1;
+          void existing.play().catch(() => {});
+        }
+        return;
+      }
+    }
+
+    const mediaEl = track.attach();
+    if (track.sid) {
+      mediaEl.setAttribute('data-lk-track-sid', track.sid);
+    }
+    mediaEl.autoplay = true;
+    mediaEl.muted = false;
+    mediaEl.setAttribute('playsinline', 'true');
+    mediaEl.setAttribute('webkit-playsinline', 'true');
+    if (mediaEl instanceof HTMLAudioElement || mediaEl instanceof HTMLVideoElement) {
+      mediaEl.volume = 1;
+    }
+    audioSinkRef.current.appendChild(mediaEl);
+
+    void mediaEl.play().catch(() => {
+      setAudioPlaybackBlocked(true);
+    });
+  }, []);
+
+  const detachRemoteAudioTrack = useCallback((track: RemoteTrack) => {
+    if (track.kind !== Track.Kind.Audio) return;
+    track.detach().forEach((el) => el.remove());
+  }, []);
+
+  const unlockAudio = useCallback(async () => {
+    await unlockGlobalAudio();
+    const room = roomRef.current;
+    if (!room) {
+      await resumeAllAttachedAudio();
+      return;
+    }
+    try {
+      await room.startAudio();
+      await resumeAllAttachedAudio();
+      setAudioPlaybackBlocked(!room.canPlaybackAudio);
+    } catch {
+      await resumeAllAttachedAudio();
+      setAudioPlaybackBlocked(!room.canPlaybackAudio);
+    }
+  }, [resumeAllAttachedAudio]);
+
+  const disconnectVoice = useCallback(async () => {
+    const room = roomRef.current;
+    roomRef.current = null;
+    micPublishingRef.current = null;
+    if (room) {
+      try {
+        await room.localParticipant.setMicrophoneEnabled(false);
+      } catch {
+        // Ignore cleanup errors
+      }
+      try {
+        await room.disconnect();
+      } catch {
+        // Ignore disconnect errors
+      }
+    }
+    if (audioSinkRef.current) {
+      audioSinkRef.current.innerHTML = '';
+      audioSinkRef.current.remove();
+      audioSinkRef.current = null;
+    }
+    setActiveSpeakerIds(new Set());
+    setAudioPlaybackBlocked(false);
+    setVoiceStatus('idle');
+  }, []);
+
+  // Connect to LiveKit whenever entering an active voice room
+  useEffect(() => {
+    if (!enabled || !roomId || roomId === '__default__') {
+      void disconnectVoice();
+      return;
+    }
+
+    let cancelled = false;
+    let activeRoom: Room | null = null;
+
+    const connectToVoiceRoom = async () => {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        setVoiceStatus('idle');
+        return;
+      }
+
+      setVoiceStatus('connecting');
+      void unlockGlobalAudio();
+
+      let idToken = '';
+      try {
+        idToken = await currentUser.getIdToken();
+      } catch {
+        if (!cancelled) setVoiceStatus('error');
+        return;
+      }
+
+      let payload: LiveKitTokenResponse;
+      try {
+        const resp = await fetch('/api/livekit/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            roomId,
+            participantName: displayNameRef.current,
+          }),
+        });
+        payload = (await resp.json()) as LiveKitTokenResponse;
+        if (!resp.ok || !payload.ok || !payload.token || !payload.wsUrl) {
+          if (!cancelled) {
+            setVoiceStatus('error');
+            if (payload.code === 'LIVEKIT_NOT_CONFIGURED') {
+              if (!configWarningShownRef.current) {
+                configWarningShownRef.current = true;
+                notifyRef.current?.(
+                  payload.error || 'يرجى إعداد بيانات LiveKit في إعدادات الأسرار (Secrets)',
+                );
+              }
+            }
+          }
+          return;
+        }
+      } catch {
+        if (!cancelled) setVoiceStatus('error');
+        return;
+      }
+
+      if (cancelled) return;
+
+      const room = new Room({
+        adaptiveStream: false,
+        dynacast: false,
+        stopLocalTrackOnUnpublish: true,
+        audioCaptureDefaults: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      activeRoom = room;
+      roomRef.current = room;
+      micPublishingRef.current = null;
+
+      room.on(RoomEvent.TrackPublished, (publication: RemoteTrackPublication) => {
+        if (cancelled) return;
+        if (publication.kind === Track.Kind.Audio && !publication.isSubscribed) {
+          try {
+            publication.setSubscribed(true);
+          } catch {
+            // LiveKit autoSubscribe handles this if already subscribed
+          }
+        }
+      });
+
+      room.on(RoomEvent.TrackSubscribed, (track) => {
+        if (cancelled) return;
+        attachRemoteAudioTrack(track);
+        void room
+          .startAudio()
+          .then(async () => {
+            await resumeAllAttachedAudio();
+            if (!cancelled) setAudioPlaybackBlocked(!room.canPlaybackAudio);
+          })
+          .catch(() => {
+            if (!cancelled) setAudioPlaybackBlocked(true);
+          });
+      });
+
+      room.on(RoomEvent.TrackUnsubscribed, (track) => {
+        detachRemoteAudioTrack(track);
+      });
+
+      room.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
+        if (cancelled) return;
+        setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
+      });
+
+      room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
+        if (cancelled) return;
+        setAudioPlaybackBlocked(!room.canPlaybackAudio);
+        if (room.canPlaybackAudio) {
+          void resumeAllAttachedAudio();
+        }
+      });
+
+      room.on(RoomEvent.ConnectionStateChanged, (state: ConnectionState) => {
+        if (cancelled) return;
+        if (state === ConnectionState.Connected) {
+          setVoiceStatus('connected');
+        } else if (state === ConnectionState.Reconnecting) {
+          setVoiceStatus('reconnecting');
+        } else if (state === ConnectionState.Connecting) {
+          setVoiceStatus('connecting');
+        } else {
+          setVoiceStatus('idle');
+          setActiveSpeakerIds(new Set());
+        }
+      });
+
+      try {
+        await room.connect(payload.wsUrl, payload.token, {
+          autoSubscribe: true,
+          rtcConfig: {
+            iceServers: [
+              { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+            ],
+          },
+        });
+        if (cancelled) {
+          await room.disconnect();
+          return;
+        }
+        setVoiceStatus('connected');
+
+        // Attach any audio tracks that were already subscribed during connect
+        room.remoteParticipants.forEach((participant) => {
+          participant.audioTrackPublications.forEach((pub) => {
+            if (!pub.isSubscribed) {
+              try {
+                pub.setSubscribed(true);
+              } catch {
+                // Ignore
+              }
+            }
+            if (pub.track && pub.track.kind === Track.Kind.Audio) {
+              attachRemoteAudioTrack(pub.track as RemoteTrack);
+            }
+          });
+        });
+
+        try {
+          await room.startAudio();
+          await resumeAllAttachedAudio();
+          if (!cancelled) setAudioPlaybackBlocked(!room.canPlaybackAudio);
+        } catch {
+          if (!cancelled) setAudioPlaybackBlocked(true);
+        }
+      } catch (err) {
+        console.error('LiveKit voice connection failed:', err);
+        if (!cancelled) {
+          setVoiceStatus('error');
+          notifyRef.current?.('تعذر الاتصال بسيرفر الصوت المباشر — تحقق من حالة السيرفر');
+        }
+      }
+    };
+
+    void connectToVoiceRoom();
+
+    return () => {
+      cancelled = true;
+      if (activeRoom) {
+        if (roomRef.current === activeRoom) {
+          roomRef.current = null;
+        }
+        micPublishingRef.current = null;
+        void activeRoom.disconnect();
+      }
+      if (audioSinkRef.current) {
+        audioSinkRef.current.innerHTML = '';
+        audioSinkRef.current.remove();
+        audioSinkRef.current = null;
+      }
+      setActiveSpeakerIds(new Set());
+      setAudioPlaybackBlocked(false);
+    };
+  }, [enabled, roomId, attachRemoteAudioTrack, detachRemoteAudioTrack, disconnectVoice, resumeAllAttachedAudio]);
+
+  // Silently unlock audio playback on any touch/tap/click while in a voice room (no nagging prompt)
+  useEffect(() => {
+    if (!enabled || !roomId || roomId === '__default__') return;
+    const handleGesture = () => {
+      void unlockAudio();
+    };
+    window.addEventListener('pointerdown', handleGesture, { passive: true });
+    window.addEventListener('touchstart', handleGesture, { passive: true });
+    window.addEventListener('click', handleGesture, { passive: true });
+    window.addEventListener('keydown', handleGesture, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleGesture);
+      window.removeEventListener('touchstart', handleGesture);
+      window.removeEventListener('click', handleGesture);
+      window.removeEventListener('keydown', handleGesture);
+    };
+  }, [enabled, roomId, unlockAudio]);
+
+  // Sync live microphone publishing strictly with mic seat occupancy & mute state
+  useEffect(() => {
+    const room = roomRef.current;
+    if (!room || voiceStatus !== 'connected') return;
+
+    const shouldPublishMic = isOnMicSeat && !isMuted;
+    if (micPublishingRef.current === shouldPublishMic) return;
+    micPublishingRef.current = shouldPublishMic;
+
+    let aborted = false;
+
+    const applyMicState = async () => {
+      try {
+        if (shouldPublishMic) {
+          await unlockGlobalAudio();
+        }
+        await room.localParticipant.setMicrophoneEnabled(shouldPublishMic);
+        if (shouldPublishMic && !aborted) {
+          void room
+            .startAudio()
+            .then(async () => {
+              await resumeAllAttachedAudio();
+              if (!aborted) setAudioPlaybackBlocked(!room.canPlaybackAudio);
+            })
+            .catch(() => {});
+        }
+      } catch (err) {
+        micPublishingRef.current = false;
+        if (aborted || !shouldPublishMic) return;
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          notifyRef.current?.('يرجى السماح بصلاحية الميكروفون من المتصفح للتحدث على المايك');
+        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          notifyRef.current?.('لم يتم العثور على ميكروفون متصل بجهازك');
+        } else {
+          notifyRef.current?.('تعذر تشغيل الميكروفون — تأكد من إعدادات الصوت في جهازك');
+        }
+      }
+    };
+
+    void applyMicState();
+
+    return () => {
+      aborted = true;
+    };
+  }, [voiceStatus, isOnMicSeat, isMuted, resumeAllAttachedAudio]);
+
+  return {
+    voiceStatus,
+    activeSpeakerIds,
+    audioPlaybackBlocked,
+    unlockAudio,
+    disconnectVoice,
+  };
+}

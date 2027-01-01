@@ -1,0 +1,140 @@
+name: Build Lamtna Chat Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'Live HTTPS URL of the Lamtna Chat app'
+        required: true
+        default: 'https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app'
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app
+        run: npm run build
+
+      - name: Install Capacitor CLI & Android platform
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Generate Capacitor config
+        env:
+          TARGET_APP_URL: ${{ github.event.inputs.app_url || 'https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app' }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const rawUrl = (process.env.TARGET_APP_URL || "https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app").trim().replace(/\/+$/, "");
+            const config = {
+              appId: "com.lamtnachat.app",
+              appName: "Lamtnachat",
+              webDir: "dist",
+              bundledWebRuntime: false,
+              server: {
+                url: rawUrl,
+                cleartext: false,
+                androidScheme: "https"
+              },
+              android: {
+                allowMixedContent: false,
+                backgroundColor: "#0B0614"
+              }
+            };
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
+            console.log("Generated capacitor.config.json targeting:", rawUrl);
+          '
+
+      - name: Add Android platform
+        run: npx cap add android
+
+      - name: Configure Android permissions (microphone & audio) and Arabic app name
+        run: |
+          python3 - <<'PY'
+          import os
+
+          manifest_path = "android/app/src/main/AndroidManifest.xml"
+          with open(manifest_path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          perms = [
+              "android.permission.INTERNET",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.WAKE_LOCK",
+          ]
+          inject = "\n".join(
+              f'    <uses-permission android:name="{p}" />'
+              for p in perms
+              if p not in text
+          )
+          if inject:
+              text = text.replace("<application", inject + "\n    <application", 1)
+          with open(manifest_path, "w", encoding="utf-8") as f:
+              f.write(text)
+
+          strings_path = "android/app/src/main/res/values/strings.xml"
+          if os.path.exists(strings_path):
+              with open(strings_path, "r", encoding="utf-8") as f:
+                  st = f.read()
+              st = st.replace(">Lamtnachat<", ">لمتنا شات<")
+              with open(strings_path, "w", encoding="utf-8") as f:
+                  f.write(st)
+          PY
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Build Android APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK to Lamtnachat.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lamtnachat.apk
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lamtnachat-apk
+          path: Lamtnachat.apk
+          retention-days: 30
+
+      - name: Publish latest GitHub Release (auto-detected by GitHub Pages download button)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: "لمتنا شات - Lamtnachat APK"
+          body: "ملف تثبيت تطبيق لمتنا شات (Lamtnachat.apk) الرسمي للأندرويد."
+          files: Lamtnachat.apk
+          make_latest: "true"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
