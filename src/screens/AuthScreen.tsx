@@ -27,7 +27,12 @@ import {
 import { APP_IMAGES } from '../data/assets';
 import { ARAB_AND_TURKEY_COUNTRIES, formatE164Phone } from '../data/countries';
 import type { CountryCode } from '../types/app';
+import { isStandaloneNativeApp } from '../lib/apiConfig';
 import { auth, FIREBASE_PROJECT_ID, googleProvider } from '../lib/firebase';
+import {
+  hasNativeGooglePicker,
+  signInWithNativeGooglePicker,
+} from '../lib/nativeGoogleAuth';
 import { ensureUserWalletDoc } from '../lib/walletFirestore';
 import { CountryFlag } from '../components/LuxuryAssets';
 import { RoyalImage } from '../components/AvatarWithFrame';
@@ -118,20 +123,49 @@ function mapFirebaseAuthError(err: unknown): { message: string; code: string } {
         code,
         message: 'المتصفح منع فتح نافذة Google المنبثقة. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.',
       };
+    case 'auth/missing-initial-state':
+    case 'auth/web-storage-unsupported':
+      return {
+        code,
+        message:
+          'متصفح التطبيق لا يدعم إعادة التوجيه الخارجية لـ Google. استخدم اختيار حساب Google الأصلي أو البريد الإلكتروني مباشرةً داخل التطبيق.',
+      };
+    case 'native/plugin-missing':
+      return {
+        code,
+        message:
+          'هذه النسخة من التطبيق قديمة ولا تحتوي على نافذة إيميلات الهاتف الأصلية. حدّث التطبيق من رابط التحميل بعد آخر بناء.',
+      };
+    case 'native/no-id-token':
+      return {
+        code,
+        message:
+          'لم يُرجع نظام أندرويد رمز الدخول لحساب Google. تأكد من ربط بصمة SHA-1 وملف google-services.json في Firebase.',
+      };
     case 'auth/network-request-failed':
       return { code, message: 'تعذر الاتصال بالشبكة. تحقق من الإنترنت وحاول مرة أخرى.' };
-    default:
+    default: {
+      const rawMsg = err instanceof Error && err.message ? err.message : '';
+      if (/cancel/i.test(rawMsg) || /12501/.test(rawMsg)) {
+        return { code: 'auth/popup-closed-by-user', message: 'تم إلغاء اختيار حساب Google.' };
+      }
+      if (/DEVELOPER_ERROR|10:|CREDENTIAL_NOT_AVAILABLE|default_web_client_id|ApiException: 10|ApiException: 12500/i.test(rawMsg)) {
+        return {
+          code: 'native/google-config-required',
+          message:
+            'لتشغيل قائمة إيميلات الهاتف داخل التطبيق، يلزم إضافة تطبيق Android بحزمة com.lamtnachat.app مع بصمة SHA-1 وملف google-services.json في لوحة Firebase لمشروع wisallive-ee1d3.',
+        };
+      }
       return {
         code: code || 'unknown',
-        message:
-          err instanceof Error && err.message
-            ? err.message
-            : 'تعذر إتمام العملية. تحقق من الاتصال وإعدادات Firebase.',
+        message: rawMsg || 'تعذر إتمام العملية. تحقق من الاتصال وإعدادات Firebase.',
       };
+    }
   }
 }
 
 export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onOpenWebsite }) => {
+  const isNativeApk = isStandaloneNativeApp();
   const [modal, setModal] = useState<ModalMode>(null);
   const [emailMode, setEmailMode] = useState<EmailMode>('login');
 
@@ -242,6 +276,17 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onOpenW
     resetMessages();
     setBusy(true);
     try {
+      if (isNativeApk) {
+        if (!hasNativeGooglePicker()) {
+          throw Object.assign(new Error('NATIVE_GOOGLE_PLUGIN_MISSING'), {
+            code: 'native/plugin-missing',
+          });
+        }
+        const cred = await signInWithNativeGooglePicker();
+        await ensureUserWalletDoc(cred.user, { country });
+        onAuthenticated(cred.user);
+        return;
+      }
       const cred = await signInWithPopup(auth, googleProvider);
       await ensureUserWalletDoc(cred.user, { country });
       onAuthenticated(cred.user);
@@ -460,7 +505,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onOpenW
             </div>
           )}
 
-          {/* 1. Google Login */}
+          {/* 1. Native Google Account Picker (inside Android APK: bottom-sheet of phone Gmail accounts, zero browser!) */}
           <button
             type="button"
             onClick={handleGoogleSignIn}
@@ -488,7 +533,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onOpenW
               </svg>
             </span>
             <span className="flex-1 text-center text-base sm:text-lg font-extrabold pl-10">
-              {busy ? 'جارٍ تسجيل الدخول...' : 'تسجيل الدخول Google'}
+              {busy ? 'جارٍ تسجيل الدخول...' : 'الدخول بإيميل الهاتف (Google)'}
             </span>
           </button>
 
@@ -507,7 +552,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onOpenW
             </span>
           </button>
 
-          {/* 3. Login by ID / Email & Password */}
+          {/* 3. Direct Email & Password Login */}
           <button
             type="button"
             onClick={() => openModal('email')}
@@ -518,7 +563,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onAuthenticated, onOpenW
               <UserIcon className="w-6 h-6 text-white fill-white" />
             </span>
             <span className="flex-1 text-center text-base sm:text-lg font-extrabold pl-10">
-              تسجيل دخول بالمعرف
+              الدخول بالبريد الإلكتروني وكلمة المرور
             </span>
           </button>
 

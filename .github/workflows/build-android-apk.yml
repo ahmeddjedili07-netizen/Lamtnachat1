@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       api_base_url:
-        description: 'Optional HTTPS backend URL for LiveKit voice & lucky gifts API (leave blank to bundle standalone UI/Firestore only)'
+        description: 'Optional HTTPS backend URL for LiveKit voice & lucky gifts API'
         required: false
         type: string
 
@@ -56,7 +56,7 @@ jobs:
                 ;;
             esac
           else
-            echo "Building standalone APK with no external API base URL (set repository variable API_BASE_URL anytime to enable voice/lucky API)."
+            echo "Building standalone APK with no external API base URL."
             echo "VITE_API_BASE_URL=" >> "$GITHUB_ENV"
           fi
 
@@ -98,10 +98,10 @@ jobs:
           PY
           du -sh dist
 
-      - name: Install Capacitor CLI & Android platform
-        run: npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+      - name: Install Capacitor CLI, Android platform & native Google Account Picker plugin
+        run: npm install --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor-firebase/authentication@6
 
-      - name: Generate standalone Capacitor config (100% local dist/ — NO external server.url)
+      - name: Generate standalone Capacitor config (100% local dist/ + native Google Auth picker)
         run: |
           node -e '
             const fs = require("fs");
@@ -116,14 +116,132 @@ jobs:
               android: {
                 allowMixedContent: false,
                 backgroundColor: "#2E1065"
+              },
+              plugins: {
+                FirebaseAuthentication: {
+                  skipNativeAuth: true,
+                  providers: ["google.com"]
+                }
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
-            console.log("Generated standalone capacitor.config.json (bundled dist/, no remote server.url)");
+            console.log("Generated standalone capacitor.config.json with native Google Auth picker");
           '
 
       - name: Add Android platform
         run: npx cap add android
+
+      - name: Enable native Google Sign-In SDK (rgcfaIncludeGoogle) and configure Firebase Android files
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_WEB_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+
+          # 1. Enable rgcfaIncludeGoogle in android/variables.gradle so native Google Account Picker SDK is compiled in
+          vars_path = "android/variables.gradle"
+          if os.path.exists(vars_path):
+              with open(vars_path, "r", encoding="utf-8") as f:
+                  vt = f.read()
+              if "rgcfaIncludeGoogle" not in vt:
+                  vt = re.sub(r'(ext\s*\{)', r'\1\n    rgcfaIncludeGoogle = true', vt, count=1)
+              with open(vars_path, "w", encoding="utf-8") as f:
+                  f.write(vt)
+              print("Enabled rgcfaIncludeGoogle = true in android/variables.gradle")
+
+          # 2. Write android/app/google-services.json when provided via GitHub Secret or repo file
+          gs_env = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          gs_path = "android/app/google-services.json"
+          web_client_id = os.environ.get("GOOGLE_WEB_CLIENT_ID", "").strip()
+
+          if gs_env:
+              with open(gs_path, "w", encoding="utf-8") as f:
+                  f.write(gs_env)
+              print("Wrote android/app/google-services.json from GOOGLE_SERVICES_JSON secret.")
+          elif os.path.exists("google-services.json"):
+              with open("google-services.json", "r", encoding="utf-8") as src, open(gs_path, "w", encoding="utf-8") as dst:
+                  dst.write(src.read())
+              print("Copied google-services.json from repository root into android/app/.")
+          else:
+              print("::warning::google-services.json not found. Add GitHub Secret GOOGLE_SERVICES_JSON (from Firebase Console -> Android app com.lamtnachat.app) to enable native Google Account Picker.")
+
+          # Extract Web Client ID (client_type == 3) automatically from google-services.json if available
+          if not web_client_id and os.path.exists(gs_path):
+              try:
+                  with open(gs_path, "r", encoding="utf-8") as f:
+                      data = json.load(f)
+                  for client in data.get("client", []):
+                      for oc in client.get("oauth_client", []):
+                          if oc.get("client_type") == 3 and oc.get("client_id"):
+                              web_client_id = oc["client_id"]
+                              break
+                      if web_client_id:
+                          break
+              except Exception as exc:
+                  print(f"::warning::Failed parsing google-services.json for web client ID: {exc}")
+
+          # 3. Ensure default_web_client_id exists in strings.xml when provided/extracted
+          strings_path = "android/app/src/main/res/values/strings.xml"
+          if web_client_id and os.path.exists(strings_path):
+              with open(strings_path, "r", encoding="utf-8") as f:
+                  st = f.read()
+              if "default_web_client_id" not in st:
+                  st = st.replace(
+                      "</resources>",
+                      f'    <string name="default_web_client_id" translatable="false">{web_client_id}</string>\n</resources>',
+                      1,
+                  )
+                  with open(strings_path, "w", encoding="utf-8") as f:
+                      f.write(st)
+                  print(f"Injected default_web_client_id into strings.xml ({web_client_id[:16]}...)")
+
+          # 4. Guard google-services Gradle plugin when google-services.json is present
+          if os.path.exists(gs_path):
+              root_gradle = "android/build.gradle"
+              if os.path.exists(root_gradle):
+                  with open(root_gradle, "r", encoding="utf-8") as f:
+                      rg = f.read()
+                  if "com.google.gms:google-services" not in rg:
+                      rg = rg.replace(
+                          "dependencies {",
+                          "dependencies {\n        classpath 'com.google.gms:google-services:4.4.2'",
+                          1,
+                      )
+                      with open(root_gradle, "w", encoding="utf-8") as f:
+                          f.write(rg)
+              app_gradle = "android/app/build.gradle"
+              if os.path.exists(app_gradle):
+                  with open(app_gradle, "r", encoding="utf-8") as f:
+                      ag = f.read()
+                  if "com.google.gms.google-services" not in ag:
+                      ag += "\napply plugin: 'com.google.gms.google-services'\n"
+                      with open(app_gradle, "w", encoding="utf-8") as f:
+                          f.write(ag)
+              print("Applied com.google.gms.google-services plugin.")
+          PY
+
+          # 5. Use persistent signing keystore if provided via ANDROID_KEYSTORE_BASE64 so SHA-1 stays identical across builds
+          mkdir -p "$HOME/.android"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$HOME/.android/debug.keystore"
+            echo "Restored persistent debug.keystore from ANDROID_KEYSTORE_BASE64 secret."
+          elif [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Lamtna Chat,O=Lamtna,C=DZ"
+          fi
+          SHA1="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -alias androiddebugkey -storepass android -keypass android | grep -E '^\s*SHA1:' | awk '{print $2}')"
+          echo "ANDROID_DEBUG_SHA1=$SHA1"
+          {
+            echo "### Android Native Google Sign-In Info"
+            echo "- Package Name: \`com.lamtnachat.app\`"
+            echo "- APK SHA-1 Fingerprint: \`$SHA1\`"
+            echo "- Add this SHA-1 in Firebase Console → Project Settings → Android app (\`com.lamtnachat.app\`), then upload \`google-services.json\` as GitHub Secret \`GOOGLE_SERVICES_JSON\`."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Apply purple cat Lamtna launcher icons (all densities + adaptive icon)
         run: |
@@ -211,7 +329,7 @@ jobs:
                   f.write(st)
           PY
 
-      - name: Sync bundled dist/ assets into Android project
+      - name: Sync bundled dist/ assets and plugins into Android project
         run: npx cap sync android
 
       - name: Build Standalone Android APK
@@ -245,7 +363,7 @@ jobs:
         with:
           tag_name: apk-latest
           name: "لمتنا شات - Standalone Android APK"
-          body: "نسخة أندرويد مستقلة بالكامل من تطبيق لمتنا شات (Lamtnachat.apk) — الواجهة والأكواد والأصول الأساسية والأيقونة البنفسجية مدمجة داخل الملف نفسه."
+          body: "نسخة أندرويد مستقلة بالكامل من تطبيق لمتنا شات (Lamtnachat.apk) — الواجهة والأكواد والأصول الأساسية والأيقونة البنفسجية ودخول إيميلات الهاتف الأصلي مدمجة داخل التطبيق."
           files: Lamtnachat.apk
           make_latest: "true"
         env:

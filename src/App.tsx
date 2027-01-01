@@ -12,6 +12,7 @@ import {
 import { APP_IMAGES, INITIAL_STATE, LEGACY_PLAIN_ROOM_BG } from './data/assets';
 import { getCountryNameAr } from './data/countries';
 import { auth, authPersistenceReady, googleProvider, testFirestoreConnection } from './lib/firebase';
+import { signOutNativeGoogleIfNeeded } from './lib/nativeGoogleAuth';
 import { useLiveKitVoiceRoom } from './lib/livekitVoice';
 import { deleteFirestoreMediaUrl, isFirestoreMediaUrl } from './services/firestoreMediaStore';
 import {
@@ -1286,6 +1287,7 @@ export default function App() {
       setMinimizedRoom(null);
       setJoinedRoomId(null);
       setMyJoinedRoomMuted(false);
+      await signOutNativeGoogleIfNeeded();
       await signOut(auth);
       showToast('تم تسجيل الخروج بنجاح');
     } catch {
