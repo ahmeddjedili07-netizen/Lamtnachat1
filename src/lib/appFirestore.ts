@@ -392,7 +392,22 @@ export async function createRealRoom(params: {
   }
 }
 
-/** Registers the authenticated user as a live member inside a room and updates exact listener count. */
+/** Max age without a heartbeat before a room member is considered disconnected (75s). */
+export const ROOM_MEMBER_STALE_MS = 75_000;
+/** Max age without any room update/heartbeat before a ghost room is hidden from Discovery (5 min). */
+export const ROOM_IDLE_HIDE_MS = 5 * 60_000;
+
+export function isRoomMemberActive(
+  member: { joinedAtMs?: number; updatedAtMs?: number },
+  nowMs: number = Date.now(),
+): boolean {
+  const lastSeen = Math.max(member.updatedAtMs ?? 0, member.joinedAtMs ?? 0);
+  // Treat pending local serverTimestamp (0) as active so freshly joined users never flicker out
+  if (lastSeen <= 0) return true;
+  return nowMs - lastSeen <= ROOM_MEMBER_STALE_MS;
+}
+
+/** Registers the authenticated user as a live member inside a room and updates exact active listener count. */
 export async function joinRoomSessionInFirestore(
   roomId: string,
   user: {
@@ -406,9 +421,16 @@ export async function joinRoomSessionInFirestore(
     return 1;
   }
   try {
+    const nowMs = Date.now();
     const roomRef = doc(db, 'rooms', roomId);
     const roomSnap = await getDoc(roomRef);
     if (!roomSnap.exists()) return 0;
+
+    const roomData = roomSnap.data() ?? {};
+    const hostId = String(roomData.hostId || '');
+    const mods = Array.isArray(roomData.moderators) ? (roomData.moderators as string[]) : [];
+    const isHost = hostId === user.uid || roomId === user.uid;
+    const canCleanup = isHost || mods.includes(user.uid);
 
     const memberRef = doc(db, 'rooms', roomId, 'members', user.uid);
     const [memberSnap, membersSnap] = await Promise.all([
@@ -416,8 +438,19 @@ export async function joinRoomSessionInFirestore(
       getDocs(query(collection(db, 'rooms', roomId, 'members'), limit(200))),
     ]);
 
-    const otherCount = membersSnap.docs.filter((d) => d.id !== user.uid).length;
-    const nextListeners = otherCount + 1;
+    const staleMemberDocs = membersSnap.docs.filter((d) => {
+      if (d.id === user.uid) return false;
+      const md = d.data() as { joinedAt?: Timestamp | null; updatedAt?: Timestamp | null };
+      return !isRoomMemberActive(
+        {
+          joinedAtMs: md.joinedAt?.toMillis?.() ?? 0,
+          updatedAtMs: md.updatedAt?.toMillis?.() ?? 0,
+        },
+        nowMs,
+      );
+    });
+    const activeOtherCount = membersSnap.docs.length - (memberSnap.exists() ? 1 : 0) - staleMemberDocs.length;
+    const nextListeners = Math.max(1, activeOtherCount + 1);
 
     const payload: Record<string, unknown> = {
       uid: user.uid,
@@ -432,10 +465,13 @@ export async function joinRoomSessionInFirestore(
     }
 
     const batch = writeBatch(db);
-    const currentListeners = Number(roomSnap.data()?.listeners ?? 0);
+    const currentListeners = Number(roomData.listeners ?? 0);
+    if (canCleanup) {
+      staleMemberDocs.forEach((staleDoc) => batch.delete(staleDoc.ref));
+    }
     if (memberSnap.exists()) {
       batch.update(memberRef, payload);
-      if (roomSnap.data()?.hostId === user.uid && currentListeners !== nextListeners) {
+      if (isHost && (currentListeners !== nextListeners || staleMemberDocs.length > 0)) {
         batch.update(roomRef, {
           listeners: nextListeners,
           updatedAt: serverTimestamp(),
@@ -445,7 +481,7 @@ export async function joinRoomSessionInFirestore(
       payload.joinedAt = serverTimestamp();
       batch.set(memberRef, payload);
       batch.update(roomRef, {
-        listeners: nextListeners,
+        listeners: isHost ? nextListeners : Math.min(nextListeners, currentListeners + 1),
         updatedAt: serverTimestamp(),
       });
     }
@@ -467,7 +503,102 @@ export async function joinRoomSessionInFirestore(
   }
 }
 
-/** Removes the authenticated user from a room's live members & mic seats, updating listeners (0 hides room). */
+/** Keeps the user's room presence alive and, when called by host/owner, evicts disconnected ghost viewers & stale mic seats. */
+export async function heartbeatRoomSessionInFirestore(
+  roomId: string,
+  user: {
+    uid: string;
+    displayName: string;
+    accountId?: string;
+    photoURL?: string;
+  },
+  options?: { canCleanup?: boolean },
+): Promise<void> {
+  if (!roomId || roomId === '__default__' || !user.uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(roomId)) {
+    return;
+  }
+  try {
+    const memberRef = doc(db, 'rooms', roomId, 'members', user.uid);
+    const payload: Record<string, unknown> = {
+      uid: user.uid,
+      displayName: (user.displayName || 'مستخدم').trim().slice(0, 80),
+      updatedAt: serverTimestamp(),
+    };
+    if (user.accountId && /^[0-9]{6,8}$/.test(user.accountId)) {
+      payload.accountId = user.accountId;
+    }
+    if (user.photoURL && user.photoURL.length <= 1000) {
+      payload.photoURL = user.photoURL;
+    }
+
+    const memberSnap = await getDoc(memberRef);
+    if (!options?.canCleanup) {
+      if (memberSnap.exists()) {
+        await updateDoc(memberRef, payload);
+      } else {
+        await joinRoomSessionInFirestore(roomId, user);
+      }
+      return;
+    }
+
+    const nowMs = Date.now();
+    const roomRef = doc(db, 'rooms', roomId);
+    const [roomSnap, membersSnap, seatsSnap] = await Promise.all([
+      getDoc(roomRef),
+      getDocs(query(collection(db, 'rooms', roomId, 'members'), limit(200))),
+      getDocs(query(collection(db, 'rooms', roomId, 'seats'), limit(30))),
+    ]);
+
+    const activeUids = new Set<string>([user.uid]);
+    const staleMembers: typeof membersSnap.docs = [];
+    for (const d of membersSnap.docs) {
+      if (d.id === user.uid) continue;
+      const md = d.data() as { joinedAt?: Timestamp | null; updatedAt?: Timestamp | null };
+      const alive = isRoomMemberActive(
+        {
+          joinedAtMs: md.joinedAt?.toMillis?.() ?? 0,
+          updatedAtMs: md.updatedAt?.toMillis?.() ?? 0,
+        },
+        nowMs,
+      );
+      if (alive) {
+        activeUids.add(d.id);
+      } else {
+        staleMembers.push(d);
+      }
+    }
+
+    const staleSeats = seatsSnap.docs.filter((s) => {
+      const sUid = String(s.data()?.uid || '');
+      return sUid && !activeUids.has(sUid);
+    });
+
+    const batch = writeBatch(db);
+    if (memberSnap.exists()) {
+      batch.update(memberRef, payload);
+    } else {
+      batch.set(memberRef, { ...payload, joinedAt: serverTimestamp() });
+    }
+    staleMembers.forEach((d) => batch.delete(d.ref));
+    staleSeats.forEach((s) => batch.delete(s.ref));
+
+    if (roomSnap.exists()) {
+      const roomData = roomSnap.data() ?? {};
+      const isHostOrAdmin = roomData.hostId === user.uid || roomId === user.uid;
+      if (isHostOrAdmin || options?.canCleanup) {
+        batch.update(roomRef, {
+          listeners: activeUids.size,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+    await batch.commit();
+  } catch (err) {
+    console.warn('heartbeatRoomSessionInFirestore skipped:', err);
+  }
+}
+
+/** Removes the authenticated user from a room's live members & mic seats, updating listeners strictly to active count (0 hides room). */
 export async function leaveRoomSessionInFirestore(
   roomId: string,
   uid: string
@@ -476,6 +607,7 @@ export async function leaveRoomSessionInFirestore(
     return 0;
   }
   try {
+    const nowMs = Date.now();
     const roomRef = doc(db, 'rooms', roomId);
     const [roomSnap, membersSnap, seatsSnap] = await Promise.all([
       getDoc(roomRef),
@@ -483,16 +615,40 @@ export async function leaveRoomSessionInFirestore(
       getDocs(query(collection(db, 'rooms', roomId, 'seats'), where('uid', '==', uid), limit(5))),
     ]);
 
+    const roomData = roomSnap.data() ?? {};
+    const isHost = roomData.hostId === uid || roomId === uid;
+    const mods = Array.isArray(roomData.moderators) ? (roomData.moderators as string[]) : [];
+    const canCleanup = isHost || mods.includes(uid);
+
     const hasMemberDoc = membersSnap.docs.some((d) => d.id === uid);
-    const remainingCount = membersSnap.docs.filter((d) => d.id !== uid).length;
+    const otherDocs = membersSnap.docs.filter((d) => d.id !== uid);
+    const staleOtherDocs = otherDocs.filter((d) => {
+      const md = d.data() as { joinedAt?: Timestamp | null; updatedAt?: Timestamp | null };
+      return !isRoomMemberActive(
+        {
+          joinedAtMs: md.joinedAt?.toMillis?.() ?? 0,
+          updatedAtMs: md.updatedAt?.toMillis?.() ?? 0,
+        },
+        nowMs,
+      );
+    });
+    const activeRemainingCount = Math.max(0, otherDocs.length - staleOtherDocs.length);
+    const currentListeners = Math.max(0, Number(roomData.listeners ?? 0));
+    const safeRemainingForRule = isHost
+      ? activeRemainingCount
+      : Math.min(activeRemainingCount, currentListeners);
+
     const batch = writeBatch(db);
     if (hasMemberDoc) {
       batch.delete(doc(db, 'rooms', roomId, 'members', uid));
     }
+    if (canCleanup) {
+      staleOtherDocs.forEach((staleDoc) => batch.delete(staleDoc.ref));
+    }
     seatsSnap.docs.forEach((s) => batch.delete(s.ref));
-    if (roomSnap.exists() && (hasMemberDoc || roomSnap.data()?.hostId === uid)) {
+    if (roomSnap.exists() && (hasMemberDoc || isHost)) {
       batch.update(roomRef, {
-        listeners: remainingCount,
+        listeners: safeRemainingForRule,
         updatedAt: serverTimestamp(),
       });
     }
@@ -506,7 +662,7 @@ export async function leaveRoomSessionInFirestore(
       { merge: true }
     );
     await batch.commit();
-    return remainingCount;
+    return activeRemainingCount;
   } catch (err) {
     console.warn('leaveRoomSessionInFirestore skipped:', err);
     return 0;

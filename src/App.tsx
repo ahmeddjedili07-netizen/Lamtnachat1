@@ -48,6 +48,7 @@ import {
   ensurePersonalRoomInFirestore,
   fetchPublicProfilesByIds,
   fetchUserSocialGraph,
+  heartbeatRoomSessionInFirestore,
   joinRoomSessionInFirestore,
   leaveRoomSessionInFirestore,
   mapPublicProfileToSocialUser,
@@ -55,9 +56,11 @@ import {
   markDmThreadReadInFirestore,
   markNotificationReadInFirestore,
   resolveEffectivePublicPhotoUrl,
+  ROOM_IDLE_HIDE_MS,
   sendDirectMessageInFirestore,
   subscribeAgencyConfig,
   subscribeDmMessages,
+  subscribeGlobalGiftCredits,
   subscribeMyDmThreads,
   subscribeMyNotifications,
   subscribeMyProfileVisitors,
@@ -75,6 +78,7 @@ import {
   updateRoomSettingsInFirestore,
   type FirestoreDmMessage,
   type FirestoreDmThread,
+  type GiftCreditLeaderboardRow,
   type ProfileVisitDoc,
   type PublicProfileDoc,
   type RoomSeatDoc,
@@ -294,6 +298,8 @@ export default function App() {
   }, [firebaseUser?.uid]);
 
   const [liveRooms, setLiveRooms] = useState<VoiceRoomDoc[]>([]);
+  const [globalGiftCredits, setGlobalGiftCredits] = useState<GiftCreditLeaderboardRow[]>([]);
+  const [discoveryClockMs, setDiscoveryClockMs] = useState<number>(() => Date.now());
   const [publicProfiles, setPublicProfiles] = useState<PublicProfileDoc[]>([]);
   const [myOwnPublicProfileDoc, setMyOwnPublicProfileDoc] = useState<PublicProfileDoc | null>(null);
   const [followDocs, setFollowDocs] = useState<
@@ -409,6 +415,7 @@ export default function App() {
             profileCard: null,
           });
           setLiveRooms([]);
+          setGlobalGiftCredits([]);
           setPublicProfiles([]);
           setExtraProfiles([]);
           setMyOwnPublicProfileDoc(null);
@@ -485,6 +492,7 @@ export default function App() {
     });
 
     const unsubRooms = subscribeRooms(setLiveRooms);
+    const unsubGlobalGifts = subscribeGlobalGiftCredits(setGlobalGiftCredits);
     const unsubMyPublicProfile = subscribeOwnPublicProfile(uid, setMyOwnPublicProfileDoc);
     const unsubProfiles = subscribePublicProfiles(setPublicProfiles);
     const unsubFollows = subscribeUserRelations(uid, 'follows', (items) => {
@@ -533,6 +541,7 @@ export default function App() {
       unsubWallet();
       unsubMyRechargeAgency();
       unsubRooms();
+      unsubGlobalGifts();
       unsubMyPublicProfile();
       unsubProfiles();
       unsubFollows();
@@ -608,8 +617,28 @@ export default function App() {
     };
   }, [userListTargetId]);
 
+  // Tick discovery clock every 30s so idle/abandoned ghost rooms drop automatically
+  useEffect(() => {
+    const timer = window.setInterval(() => setDiscoveryClockMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Total real gift support per room from giftDiamondCredits
+  const roomSupportByRoomId = useMemo(() => {
+    const totals: Record<string, number> = {};
+    for (const row of globalGiftCredits) {
+      const rid = (row.roomId || '').trim();
+      if (!rid || rid === 'wallet' || rid === '__default__') continue;
+      const amt = Math.max(0, Number(row.diamondsAwarded ?? 0));
+      if (amt <= 0) continue;
+      totals[rid] = (totals[rid] || 0) + amt;
+    }
+    return totals;
+  }, [globalGiftCredits]);
+
   // Derived real rooms deduplicated strictly 1 per host (always preferring canonical /rooms/{hostId})
-  const allSearchableRooms: RoomSummary[] = useMemo(() => {
+  // Sorted strictly by real support (supportCoins) desc -> active listeners desc -> most recently active desc
+  const rankedRoomsWithMeta = useMemo(() => {
     const byHost = new Map<string, VoiceRoomDoc>();
     for (const r of liveRooms) {
       const key = r.hostId || r.id;
@@ -642,26 +671,57 @@ export default function App() {
       }
     }
     return Array.from(byHost.values())
-      .sort((a, b) => Number(b.listeners ?? 0) - Number(a.listeners ?? 0))
-      .map((r, i) => {
-        const hostCountry = hostCountryByUid.get(r.hostId || r.id) as CountryCode | undefined;
-        return mapVoiceRoomDocToSummary(
-          hostCountry ? { ...r, country: hostCountry } : r,
+      .map((r) => {
+        const supportCoins =
+          (roomSupportByRoomId[r.id] || 0) +
+          (r.hostId && r.hostId !== r.id ? roomSupportByRoomId[r.hostId] || 0 : 0);
+        const updatedAtMs = r.updatedAt?.toMillis?.() ?? 0;
+        const listeners = Math.max(0, Number(r.listeners ?? 0));
+        return { raw: r, supportCoins, updatedAtMs, listeners };
+      })
+      .sort((a, b) => {
+        if (b.supportCoins !== a.supportCoins) return b.supportCoins - a.supportCoins;
+        if (b.listeners !== a.listeners) return b.listeners - a.listeners;
+        return b.updatedAtMs - a.updatedAtMs;
+      })
+      .map((item, i) => {
+        const hostCountry = hostCountryByUid.get(item.raw.hostId || item.raw.id) as CountryCode | undefined;
+        const summary = mapVoiceRoomDocToSummary(
+          hostCountry ? { ...item.raw, country: hostCountry } : item.raw,
           i,
         );
+        return {
+          summary: {
+            ...summary,
+            supportCoins: item.supportCoins,
+          } as RoomSummary,
+          updatedAtMs: item.updatedAtMs,
+        };
       });
-  }, [liveRooms, publicProfiles]);
+  }, [liveRooms, publicProfiles, roomSupportByRoomId]);
 
-  // Active rooms displayed on Discovery (hide 0-listener rooms, 1 canonical room per host)
+  const allSearchableRooms: RoomSummary[] = useMemo(
+    () => rankedRoomsWithMeta.map((item) => item.summary),
+    [rankedRoomsWithMeta],
+  );
+
+  // Active rooms displayed on Discovery: strictly >0 listeners & not abandoned (>5 min without heartbeat/update)
+  // Highest real supportCoins rooms ALWAYS stay at the top.
   const mappedRooms: RoomSummary[] = useMemo(
     () =>
-      allSearchableRooms
-        .filter((r) => r.listeners > 0)
-        .map((r, i) => ({
-          ...r,
+      rankedRoomsWithMeta
+        .filter((item) => {
+          if (item.summary.listeners <= 0) return false;
+          if (item.updatedAtMs > 0 && discoveryClockMs - item.updatedAtMs > ROOM_IDLE_HIDE_MS) {
+            return false;
+          }
+          return true;
+        })
+        .map((item, i) => ({
+          ...item.summary,
           rank: i === 0 ? 1 : i === 1 ? 2 : i === 2 ? 3 : undefined,
         })),
-    [allSearchableRooms]
+    [rankedRoomsWithMeta, discoveryClockMs],
   );
 
   // One-time automatic migration: clean up any legacy duplicate room-* docs owned by this user & backfill unique roomNumber
@@ -740,6 +800,56 @@ export default function App() {
     }
     return subscribeRoomSeats(joinedRoomId, setJoinedRoomSeats);
   }, [firebaseUser, joinedRoomId]);
+
+  const joinedRoomDoc = useMemo(
+    () => (joinedRoomId ? liveRooms.find((r) => r.id === joinedRoomId) ?? null : null),
+    [liveRooms, joinedRoomId],
+  );
+  const isHostOfJoinedRoom = Boolean(
+    firebaseUser &&
+      joinedRoomId &&
+      (joinedRoomId === firebaseUser.uid || joinedRoomDoc?.hostId === firebaseUser.uid),
+  );
+  const canCleanupJoinedRoom = isHostOfJoinedRoom || isOwnerEmail;
+  const heartbeatUserRef = useRef<{
+    uid: string;
+    displayName: string;
+    accountId?: string;
+    photoURL?: string;
+  } | null>(null);
+
+  // Keep presence alive while in a room (including minimized) & auto-evict force-closed ghost viewers/seats.
+  // Also attempt immediate cleanup on pagehide/beforeunload when closing the app/tab.
+  useEffect(() => {
+    if (!firebaseUser || !joinedRoomId || joinedRoomId === '__default__') return;
+    const roomId = joinedRoomId;
+    const uid = firebaseUser.uid;
+    const sendBeat = () => {
+      const payload = heartbeatUserRef.current;
+      if (!payload) return;
+      void heartbeatRoomSessionInFirestore(roomId, payload, {
+        canCleanup: canCleanupJoinedRoom,
+      });
+    };
+    const interval = window.setInterval(sendBeat, 25_000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        sendBeat();
+      }
+    };
+    const onPageExit = () => {
+      void leaveRoomSessionInFirestore(roomId, uid);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageExit);
+    window.addEventListener('beforeunload', onPageExit);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageExit);
+      window.removeEventListener('beforeunload', onPageExit);
+    };
+  }, [firebaseUser?.uid, joinedRoomId, canCleanupJoinedRoom]);
 
   const myJoinedSeatNumber = useMemo(() => {
     if (!firebaseUser) return 0;
@@ -1090,6 +1200,19 @@ export default function App() {
       visitorsCount: myVisitors.length,
     };
   }, [state.profile, myPublicProfileDoc, firestoreWallet?.country, firestoreWallet?.gender, firestoreWallet?.age, equippedLoadout, myStoreCounts, followSet, socialGraph, myVisitors.length, appPricingConfig.animatedAvatar?.freeMinVipTier]);
+
+  useEffect(() => {
+    if (!firebaseUser) {
+      heartbeatUserRef.current = null;
+      return;
+    }
+    heartbeatUserRef.current = {
+      uid: firebaseUser.uid,
+      displayName: liveProfile.name,
+      accountId: liveProfile.accountId,
+      photoURL: liveProfile.avatar || firebaseUser.photoURL || undefined,
+    };
+  }, [firebaseUser, liveProfile.name, liveProfile.accountId, liveProfile.avatar]);
 
   // Automatic 30-day animated GIF avatar expiry watcher: removes expired GIF & restores previous static avatar in Firebase
   const revertedAnimatedAvatarKeyRef = useRef<string | null>(null);
@@ -1916,6 +2039,7 @@ export default function App() {
   const handleExitRoom = (activeId: string) => {
     void sharedDisconnectVoice();
     setMyJoinedRoomMuted(false);
+    setJoinedRoomSeats({});
     if (firebaseUser) {
       void leaveRoomSessionInFirestore(activeId, firebaseUser.uid);
     }

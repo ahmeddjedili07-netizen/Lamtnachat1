@@ -4,15 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       app_url:
-        description: 'Live HTTPS URL of the Lamtna Chat app'
+        description: 'Live published HTTPS URL of the Lamtna Chat app (must return HTTP 200 without login)'
         required: true
-        default: 'https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app'
         type: string
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/build-android-apk.yml'
 
 permissions:
   contents: write
@@ -23,6 +17,30 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate live published app URL
+        env:
+          TARGET_APP_URL: ${{ github.event.inputs.app_url || vars.LIVE_APP_URL }}
+        run: |
+          RAW_URL="$(echo "${TARGET_APP_URL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
+          if [ -z "$RAW_URL" ]; then
+            echo "::error::Please run this workflow via 'Run workflow' and paste your live published HTTPS app URL (from Publish, not an expired ais-pre preview URL)."
+            exit 1
+          fi
+          case "$RAW_URL" in
+            https://*) ;;
+            *)
+              echo "::error::app_url must start with https:// (got: $RAW_URL)"
+              exit 1
+              ;;
+          esac
+          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -L --max-time 20 "$RAW_URL/" || echo '000')"
+          echo "Live URL check -> $RAW_URL returned HTTP $STATUS"
+          if [ "$STATUS" = "404" ] || [ "$STATUS" = "000" ]; then
+            echo "::error::Target URL $RAW_URL is unreachable (HTTP $STATUS). Publish the app first and re-run with the live HTTPS URL."
+            exit 1
+          fi
+          echo "CLEAN_APP_URL=$RAW_URL" >> "$GITHUB_ENV"
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -35,26 +53,77 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install project dependencies
-        run: npm install --legacy-peer-deps
-
-      - name: Build web app
-        run: npm run build
+      - name: Install ImageMagick for Android launcher icons
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
 
       - name: Install Capacitor CLI & Android platform
         run: npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
+      - name: Prepare lightweight Capacitor shell (keeps APK ~5 MB instead of 176 MB)
+        run: |
+          mkdir -p capacitor-web
+          cp public/app-icon.png capacitor-web/app-icon.png
+          cat > capacitor-web/index.html <<'HTML'
+          <!doctype html>
+          <html lang="ar" dir="rtl">
+            <head>
+              <meta charset="UTF-8" />
+              <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+              <title>لمتنا شات</title>
+              <style>
+                * { box-sizing: border-box; }
+                body {
+                  margin: 0;
+                  min-height: 100vh;
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  background: radial-gradient(circle at top, #4C1D95, #0B0614 68%);
+                  color: #fff;
+                  font-family: system-ui, -apple-system, sans-serif;
+                  text-align: center;
+                  padding: 24px;
+                }
+                img {
+                  width: 112px;
+                  height: 112px;
+                  border-radius: 26px;
+                  box-shadow: 0 12px 36px rgba(147, 51, 234, 0.55);
+                  margin-bottom: 18px;
+                }
+                h1 { font-size: 22px; margin: 0 0 8px; }
+                p { font-size: 14px; color: #E9D5FF; margin: 0 0 18px; }
+                button {
+                  background: linear-gradient(135deg, #F59E0B, #D97706);
+                  color: #1A0C2B;
+                  border: none;
+                  border-radius: 999px;
+                  padding: 12px 28px;
+                  font-weight: 800;
+                  font-size: 15px;
+                }
+              </style>
+            </head>
+            <body>
+              <div>
+                <img src="app-icon.png" alt="لمتنا شات" />
+                <h1>لمتنا شات</h1>
+                <p>جاري الاتصال بالخادم، تأكد من الاتصال بالإنترنت ثم أعد المحاولة.</p>
+                <button onclick="location.reload()">إعادة المحاولة</button>
+              </div>
+            </body>
+          </html>
+          HTML
+
       - name: Generate Capacitor config
-        env:
-          TARGET_APP_URL: ${{ github.event.inputs.app_url || 'https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app' }}
         run: |
           node -e '
             const fs = require("fs");
-            const rawUrl = (process.env.TARGET_APP_URL || "https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app").trim().replace(/\/+$/, "");
+            const rawUrl = (process.env.CLEAN_APP_URL || "").trim().replace(/\/+$/, "");
             const config = {
               appId: "com.lamtnachat.app",
               appName: "Lamtnachat",
-              webDir: "dist",
+              webDir: "capacitor-web",
               server: {
                 url: rawUrl,
                 cleartext: false,
@@ -62,7 +131,7 @@ jobs:
               },
               android: {
                 allowMixedContent: false,
-                backgroundColor: "#0B0614"
+                backgroundColor: "#2E1065"
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
@@ -71,6 +140,54 @@ jobs:
 
       - name: Add Android platform
         run: npx cap add android
+
+      - name: Apply purple cat Lamtna launcher icons (all densities + adaptive icon)
+        run: |
+          ICON="public/app-icon.png"
+          FG="public/app-icon-foreground.png"
+          RES="android/app/src/main/res"
+
+          generate_density() {
+            DIR="$RES/mipmap-$1"
+            SIZE="$2"
+            FG_SIZE="$3"
+            mkdir -p "$DIR"
+            # Standard square launcher icon (full-bleed purple cat logo)
+            convert "$ICON" -resize "${SIZE}x${SIZE}" -depth 8 -strip "$DIR/ic_launcher.png"
+            # Round launcher icon (clean circle mask, zero white border)
+            HALF=$((SIZE / 2))
+            convert "$ICON" -resize "${SIZE}x${SIZE}" \
+              \( +clone -alpha extract -fill black -colorize 100 -fill white -draw "circle ${HALF},${HALF} ${HALF},0" \) \
+              -alpha off -compose CopyOpacity -composite \
+              -depth 8 -strip "$DIR/ic_launcher_round.png"
+            # Android 8+ adaptive icon foreground (centered safe zone on purple gradient)
+            convert "$FG" -resize "${FG_SIZE}x${FG_SIZE}" -depth 8 -strip "$DIR/ic_launcher_foreground.png"
+          }
+
+          generate_density mdpi    48  108
+          generate_density hdpi    72  162
+          generate_density xhdpi   96  216
+          generate_density xxhdpi  144 324
+          generate_density xxxhdpi 192 432
+
+          mkdir -p "$RES/values" "$RES/mipmap-anydpi-v26"
+          cat > "$RES/values/ic_launcher_background.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#3A126B</color>
+          </resources>
+          XML
+
+          cat > "$RES/mipmap-anydpi-v26/ic_launcher.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/ic_launcher_background"/>
+              <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
+          </adaptive-icon>
+          XML
+
+          cp "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
+          echo "Successfully installed purple cat launcher icons across all Android densities."
 
       - name: Configure Android permissions (microphone & audio) and Arabic app name
         run: |
@@ -124,8 +241,10 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Rename APK to Lamtnachat.apk
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Lamtnachat.apk
+      - name: Rename APK to Lamtnachat.apk and report size
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk Lamtnachat.apk
+          ls -lh Lamtnachat.apk
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4

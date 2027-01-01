@@ -3,6 +3,7 @@ import { Crown, Eye, Flame, Mic, Sparkles, Trophy, UserRound, X } from 'lucide-r
 import {
   fetchPublicProfilesByIds,
   formatCompactScore,
+  isRoomMemberActive,
   isTimestampInRankingPeriod,
   mapPublicProfileToSocialUser,
   type GiftCreditLeaderboardRow,
@@ -542,8 +543,9 @@ export function mergeRealRoomViewers(params: {
   seats: Record<number, { uid?: string; name: string; avatar?: string; accountId?: string; frameUrl?: string; frameKind?: 'svga' | 'video' | 'image' }>;
   users: SocialUser[];
   currentProfile: UserProfile;
+  nowMs?: number;
 }): RoomViewerEntry[] {
-  const { members, seats, users, currentProfile } = params;
+  const { members, seats, users, currentProfile, nowMs = Date.now() } = params;
   const userMap = new Map<string, SocialUser>();
   users.forEach((u) => userMap.set(u.id, u));
 
@@ -553,10 +555,15 @@ export function mergeRealRoomViewers(params: {
   });
 
   const viewerMap = new Map<string, RoomViewerEntry>();
+  const staleUids = new Set<string>();
 
-  // 1. Add all real Firestore /rooms/{roomId}/members
+  // 1. Add strictly active real Firestore /rooms/{roomId}/members (evict stale/disconnected accounts)
   for (const m of members) {
     const isMe = m.uid === currentProfile.id;
+    if (!isMe && !isRoomMemberActive(m, nowMs)) {
+      staleUids.add(m.uid);
+      continue;
+    }
     const matched = userMap.get(m.uid);
     viewerMap.set(m.uid, {
       uid: m.uid,
@@ -573,10 +580,10 @@ export function mergeRealRoomViewers(params: {
     });
   }
 
-  // 2. Include any seated users not yet in members snapshot
+  // 2. Include any seated users not yet in members snapshot (skipping known stale/disconnected users)
   Object.entries(seats).forEach(([seatStr, occ]) => {
     const uid = occ?.uid;
-    if (!uid) return;
+    if (!uid || staleUids.has(uid)) return;
     if (viewerMap.has(uid)) {
       const existing = viewerMap.get(uid)!;
       if (!existing.seatNum) existing.seatNum = Number(seatStr);

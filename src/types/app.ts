@@ -185,6 +185,7 @@ export interface RoomSummary {
   coverType: 'crown' | 'eagle' | 'stage' | 'agency' | 'night' | 'music';
   coverSrc?: string;
   tag: string;
+  supportCoins?: number;
 }
 
 export interface ChatThread {

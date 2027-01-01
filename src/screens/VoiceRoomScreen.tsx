@@ -798,9 +798,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   const handledMyReqStatusRef = useRef<string>('');
   const ejectedSelfRef = useRef<boolean>(false);
 
-  // Tick every 30s so weekly mic support automatically rolls over to 0 at Friday 00:00 AST
+  // Tick every 15s so disconnected viewers drop promptly & weekly mic support rolls over at Friday 00:00 AST
   useEffect(() => {
-    const id = window.setInterval(() => setSupportClockMs(Date.now()), 30_000);
+    const id = window.setInterval(() => setSupportClockMs(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -1082,8 +1082,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
         seats: effectiveSeats,
         users,
         currentProfile: profile,
+        nowMs: supportClockMs,
       }),
-    [roomMembers, effectiveSeats, users, profile],
+    [roomMembers, effectiveSeats, users, profile, supportClockMs],
   );
 
   const roomTotalSupportCoins = useMemo(

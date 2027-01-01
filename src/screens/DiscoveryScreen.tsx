@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Search, Trophy, HeartHandshake, CalendarDays, Radio, Plus, X, Lock } from 'lucide-react';
+import { formatCompactScore } from '../lib/appFirestore';
 import { APP_IMAGES } from '../data/assets';
 import { ARAB_AND_TURKEY_COUNTRIES } from '../data/countries';
 import type { CountryCode, RoomSummary, ScreenRoute } from '../types/app';
@@ -98,10 +99,11 @@ export const DiscoveryScreen: React.FC<DiscoveryScreenProps> = ({
     countryFilter === 'ALL' ? true : room.country === countryFilter
   );
 
-  const displayRooms =
-    topTab === 'trending'
-      ? [...filteredRooms].sort((a, b) => b.listeners - a.listeners)
-      : filteredRooms;
+  const displayRooms = [...filteredRooms].sort((a, b) => {
+    const supportDiff = (b.supportCoins ?? 0) - (a.supportCoins ?? 0);
+    if (supportDiff !== 0) return supportDiff;
+    return b.listeners - a.listeners;
+  });
 
   const handleSubmitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -361,10 +363,18 @@ export const DiscoveryScreen: React.FC<DiscoveryScreenProps> = ({
                     </div>
 
                     <div className="absolute bottom-2.5 inset-x-2.5 flex items-center justify-between gap-2 pointer-events-none">
-                      <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-white tabular-nums drop-shadow">
-                        <Radio className="w-3.5 h-3.5 text-emerald-300" />
-                        {room.listeners.toLocaleString('en-US')}
-                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-1 text-xs font-extrabold text-white tabular-nums drop-shadow">
+                          <Radio className="w-3.5 h-3.5 text-emerald-300" />
+                          {room.listeners.toLocaleString('en-US')}
+                        </span>
+                        {(room.supportCoins ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/25 border border-[#FFD700]/50 text-[10px] font-extrabold text-[#FFE066] tabular-nums">
+                            <Trophy className="w-2.5 h-2.5 text-[#FFD700] shrink-0" />
+                            {formatCompactScore(room.supportCoins ?? 0)}
+                          </span>
+                        )}
+                      </div>
                       <span className="px-2 py-0.5 rounded-full bg-black/55 border border-white/15 text-[10px] font-semibold text-amber-200 truncate max-w-[90px]">
                         {room.tag}
                       </span>
