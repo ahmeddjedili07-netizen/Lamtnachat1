@@ -8,6 +8,7 @@ import {
   type RemoteTrack,
   type RemoteTrackPublication,
 } from 'livekit-client';
+import { apiUrl } from './apiConfig';
 import { auth } from './firebase';
 
 export type LiveKitVoiceStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -238,7 +239,7 @@ export function useLiveKitVoiceRoom({
 
       let payload: LiveKitTokenResponse;
       try {
-        const resp = await fetch('/api/livekit/token', {
+        const resp = await fetch(apiUrl('/api/livekit/token'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

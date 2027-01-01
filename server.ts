@@ -342,6 +342,30 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '512kb' }));
 
+  // Allow standalone Capacitor Android/iOS APK origins to call /api/* securely
+  const allowedNativeOrigins = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+    'ionic://localhost',
+    'https://ahmeddjedili07-netizen.github.io',
+  ]);
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (origin && allowedNativeOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   // =========================================================================
   // PUBLIC AGENCY ENDPOINTS
   // =========================================================================

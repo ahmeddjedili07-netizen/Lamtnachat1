@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Volume2, VolumeX } from 'lucide-react';
+import { resolveStorageProxyOrDirect } from '../lib/apiConfig';
 import {
   enqueueEncryptedMediaPrefetch,
   getHotMediaUrl,
@@ -28,7 +29,10 @@ const WESSAL_STORAGE_PREFIX =
 
 export function resolveProxiedMediaUrl(rawUrl: string): string {
   if (rawUrl.startsWith(WESSAL_STORAGE_PREFIX)) {
-    return `/api/storage-media?url=${encodeURIComponent(rawUrl)}`;
+    return resolveStorageProxyOrDirect(
+      `/api/storage-media?url=${encodeURIComponent(rawUrl)}`,
+      rawUrl,
+    );
   }
   return rawUrl;
 }

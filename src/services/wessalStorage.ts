@@ -1,4 +1,5 @@
 import { ref, listAll, getDownloadURL, type StorageReference } from 'firebase/storage';
+import { resolveStorageProxyOrDirect } from '../lib/apiConfig';
 import { storage } from '../lib/firebase';
 import {
   enqueueEncryptedMediaPrefetch,
@@ -1302,14 +1303,20 @@ const WESSAL_MEDIA_PREFIX =
 
 function toProxyMediaUrl(rawUrl: string): string {
   if (rawUrl.startsWith(WESSAL_MEDIA_PREFIX)) {
-    return `/api/storage-media?url=${encodeURIComponent(rawUrl)}`;
+    return resolveStorageProxyOrDirect(
+      `/api/storage-media?url=${encodeURIComponent(rawUrl)}`,
+      rawUrl,
+    );
   }
   return rawUrl;
 }
 
 function toProxySvgaUrl(rawUrl: string): string {
   if (rawUrl.startsWith(WESSAL_MEDIA_PREFIX)) {
-    return `/api/storage-svga?url=${encodeURIComponent(rawUrl)}`;
+    return resolveStorageProxyOrDirect(
+      `/api/storage-svga?url=${encodeURIComponent(rawUrl)}`,
+      rawUrl,
+    );
   }
   return rawUrl;
 }

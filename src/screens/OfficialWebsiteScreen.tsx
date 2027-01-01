@@ -27,7 +27,9 @@ interface OfficialWebsiteScreenProps {
 
 type PreviewTab = 'room' | 'profile' | 'gifts' | 'recharge';
 
-const APP_ICON_URL = '/src/assets/images/lamtna_app_icon_1798739084111.jpg';
+const APP_ICON_URL = '/app-icon.png';
+const DIRECT_APK_DOWNLOAD_URL =
+  'https://github.com/ahmeddjedili07-netizen/Lamtnachat1/releases/latest/download/Lamtnachat.apk';
 const HERO_SHOWCASE_URL = '/src/assets/images/lamtna_hero_showcase_1798739086763.jpg';
 const FEATURE_VOICEROOM_URL = '/src/assets/images/lamtna_feature_voiceroom_1798739085552.jpg';
 const FEATURE_GIFTS_URL = '/src/assets/images/lamtna_feature_gifts_1798739088006.jpg';
@@ -605,13 +607,23 @@ export const OfficialWebsiteScreen: React.FC<OfficialWebsiteScreenProps> = ({ on
                 </p>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handleDirectAndroidDownload}
+                  <a
+                    href={DIRECT_APK_DOWNLOAD_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="h-13 px-7 rounded-2xl bg-gradient-to-l from-[#FFD700] via-[#F59E0B] to-[#D97706] text-[#1A0826] text-sm sm:text-base font-black shadow-[0_12px_28px_rgba(245,158,11,0.35)] hover:brightness-105 active:scale-[0.98] transition-all flex items-center gap-2 cursor-pointer"
                   >
                     <Download className="w-5 h-5" />
-                    <span>تحميل مباشر للأندرويد الآن</span>
+                    <span>تحميل مباشر APK للأندرويد</span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={handleDirectAndroidDownload}
+                    className="h-13 px-5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/20 text-white text-xs sm:text-sm font-extrabold flex items-center gap-2 cursor-pointer"
+                  >
+                    <Smartphone className="w-4 h-4 text-[#FFE066]" />
+                    <span>تثبيت كـ تطبيق ويب</span>
                   </button>
 
                   <button

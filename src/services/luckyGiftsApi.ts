@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiConfig';
 import { auth } from '../lib/firebase';
 import type {
   LuckyConfigApiResponse,
@@ -21,7 +22,7 @@ async function getBearerHeaders(): Promise<Record<string, string>> {
 }
 
 export async function fetchLuckyConfig(): Promise<LuckyConfigApiResponse> {
-  const resp = await fetch('/api/lucky/config', { method: 'GET' });
+  const resp = await fetch(apiUrl('/api/lucky/config'), { method: 'GET' });
   const data = (await resp.json()) as LuckyConfigApiResponse;
   if (!resp.ok || !data.ok) {
     throw new Error(data.error || 'تعذر تحميل إعدادات هدايا الحظ.');
@@ -41,7 +42,7 @@ export async function updateLuckyConfigOnServer(patch: {
   policy?: Partial<LuckyPolicyConfig>;
 }): Promise<UpdateLuckyConfigResponse> {
   const headers = await getBearerHeaders();
-  const resp = await fetch('/api/lucky/config', {
+  const resp = await fetch(apiUrl('/api/lucky/config'), {
     method: 'POST',
     headers,
     body: JSON.stringify(patch),
@@ -71,7 +72,7 @@ export interface LuckyAdminDrawsResponse {
 
 export async function fetchLuckyAdminDraws(): Promise<LuckyAdminDrawsResponse> {
   const headers = await getBearerHeaders();
-  const resp = await fetch('/api/lucky/admin/draws', {
+  const resp = await fetch(apiUrl('/api/lucky/admin/draws'), {
     method: 'GET',
     headers,
   });
@@ -86,7 +87,7 @@ export async function resetLuckyPoolOnServer(
   seedCoins?: number,
 ): Promise<{ ok: boolean; policy: LuckyPolicyConfig; poolStats: LuckyPoolStats; error?: string }> {
   const headers = await getBearerHeaders();
-  const resp = await fetch('/api/lucky/admin/reset-pool', {
+  const resp = await fetch(apiUrl('/api/lucky/admin/reset-pool'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ seedCoins }),
@@ -113,7 +114,7 @@ export async function executeServerLuckyDraw(params: {
   senderAvatar?: string;
 }): Promise<LuckyDrawApiResponse> {
   const headers = await getBearerHeaders();
-  const resp = await fetch('/api/lucky/draw', {
+  const resp = await fetch(apiUrl('/api/lucky/draw'), {
     method: 'POST',
     headers,
     body: JSON.stringify(params),

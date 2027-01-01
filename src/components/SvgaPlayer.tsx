@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileCode2, Loader2, RotateCw } from 'lucide-react';
 import SVGA from 'svgaplayerweb';
+import { resolveStorageProxyOrDirect } from '../lib/apiConfig';
 import {
   getHotMediaUrl,
   resolveEncryptedOrStreamUrl,
@@ -23,7 +24,10 @@ const WESSAL_STORAGE_PREFIX =
 
 function resolvePlayableSvgaUrl(rawUrl: string): string {
   if (rawUrl.startsWith(WESSAL_STORAGE_PREFIX)) {
-    return `/api/storage-svga?url=${encodeURIComponent(rawUrl)}`;
+    return resolveStorageProxyOrDirect(
+      `/api/storage-svga?url=${encodeURIComponent(rawUrl)}`,
+      rawUrl,
+    );
   }
   return rawUrl;
 }

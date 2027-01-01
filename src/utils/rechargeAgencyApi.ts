@@ -1,3 +1,4 @@
+import { apiUrl } from '../lib/apiConfig';
 import type {
   AdminAuthStatus,
   RechargeAgencyAdminOverview,
@@ -6,7 +7,7 @@ import type {
 } from '../types/rechargeAgency';
 
 async function apiJson<T>(url: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(apiUrl(url), {
     ...options,
     headers: {
       'Content-Type': 'application/json',

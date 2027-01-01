@@ -1,46 +1,25 @@
-name: Build Lamtna Chat Android APK
+name: Build Lamtna Chat Standalone Android APK
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
     inputs:
-      app_url:
-        description: 'Live published HTTPS URL of the Lamtna Chat app (must return HTTP 200 without login)'
-        required: true
+      api_base_url:
+        description: 'Optional HTTPS backend URL for LiveKit voice & lucky gifts API (leave blank to bundle standalone UI/Firestore only)'
+        required: false
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  build-apk:
+  build-standalone-apk:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Validate live published app URL
-        env:
-          TARGET_APP_URL: ${{ github.event.inputs.app_url || vars.LIVE_APP_URL }}
-        run: |
-          RAW_URL="$(echo "${TARGET_APP_URL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
-          if [ -z "$RAW_URL" ]; then
-            echo "::error::Please run this workflow via 'Run workflow' and paste your live published HTTPS app URL (from Publish, not an expired ais-pre preview URL)."
-            exit 1
-          fi
-          case "$RAW_URL" in
-            https://*) ;;
-            *)
-              echo "::error::app_url must start with https:// (got: $RAW_URL)"
-              exit 1
-              ;;
-          esac
-          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' -L --max-time 20 "$RAW_URL/" || echo '000')"
-          echo "Live URL check -> $RAW_URL returned HTTP $STATUS"
-          if [ "$STATUS" = "404" ] || [ "$STATUS" = "000" ]; then
-            echo "::error::Target URL $RAW_URL is unreachable (HTTP $STATUS). Publish the app first and re-run with the live HTTPS URL."
-            exit 1
-          fi
-          echo "CLEAN_APP_URL=$RAW_URL" >> "$GITHUB_ENV"
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -56,78 +35,83 @@ jobs:
       - name: Install ImageMagick for Android launcher icons
         run: sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
 
+      - name: Install project dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Resolve optional backend API URL
+        env:
+          INPUT_API_URL: ${{ github.event.inputs.api_base_url }}
+          VAR_API_URL: ${{ vars.API_BASE_URL }}
+        run: |
+          RAW_API="$(echo "${INPUT_API_URL:-${VAR_API_URL:-}}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
+          if [ -n "$RAW_API" ]; then
+            case "$RAW_API" in
+              https://*)
+                echo "Using backend API URL: $RAW_API"
+                echo "VITE_API_BASE_URL=$RAW_API" >> "$GITHUB_ENV"
+                ;;
+              *)
+                echo "::warning::Ignoring non-HTTPS api_base_url: $RAW_API"
+                echo "VITE_API_BASE_URL=" >> "$GITHUB_ENV"
+                ;;
+            esac
+          else
+            echo "Building standalone APK with no external API base URL (set repository variable API_BASE_URL anytime to enable voice/lucky API)."
+            echo "VITE_API_BASE_URL=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build production app bundle (UI, JS, CSS, assets embedded inside APK)
+        run: npm run build
+
+      - name: Prune unused development uploads from dist/assets/aistudio (keeps every asset used in src/)
+        run: |
+          python3 - <<'PY'
+          import os, re, shutil
+
+          used = set()
+          pat = re.compile(r'assets/aistudio/([A-Za-z0-9_.\-]+)')
+          for root, _, files in os.walk('src'):
+              for fname in files:
+                  if fname.endswith(('.ts', '.tsx', '.js', '.jsx', '.css', '.json')):
+                      path = os.path.join(root, fname)
+                      with open(path, 'r', encoding='utf-8', errors='ignore') as f:
+                          used.update(pat.findall(f.read()))
+          if os.path.exists('index.html'):
+              with open('index.html', 'r', encoding='utf-8', errors='ignore') as f:
+                  used.update(pat.findall(f.read()))
+
+          target_dir = os.path.join('dist', 'assets', 'aistudio')
+          removed_count = 0
+          removed_bytes = 0
+          if os.path.isdir(target_dir):
+              for fname in os.listdir(target_dir):
+                  fpath = os.path.join(target_dir, fname)
+                  if fname not in used:
+                      if os.path.isfile(fpath):
+                          removed_bytes += os.path.getsize(fpath)
+                          os.remove(fpath)
+                          removed_count += 1
+                      elif os.path.isdir(fpath):
+                          shutil.rmtree(fpath)
+                          removed_count += 1
+          print(f"Kept {len(used)} referenced assets in dist/assets/aistudio; pruned {removed_count} unused files ({removed_bytes / (1024*1024):.1f} MB).")
+          PY
+          du -sh dist
+
       - name: Install Capacitor CLI & Android platform
         run: npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
-      - name: Prepare lightweight Capacitor shell (keeps APK ~5 MB instead of 176 MB)
-        run: |
-          mkdir -p capacitor-web
-          cp public/app-icon.png capacitor-web/app-icon.png
-          cat > capacitor-web/index.html <<'HTML'
-          <!doctype html>
-          <html lang="ar" dir="rtl">
-            <head>
-              <meta charset="UTF-8" />
-              <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-              <title>لمتنا شات</title>
-              <style>
-                * { box-sizing: border-box; }
-                body {
-                  margin: 0;
-                  min-height: 100vh;
-                  display: flex;
-                  align-items: center;
-                  justify-content: center;
-                  background: radial-gradient(circle at top, #4C1D95, #0B0614 68%);
-                  color: #fff;
-                  font-family: system-ui, -apple-system, sans-serif;
-                  text-align: center;
-                  padding: 24px;
-                }
-                img {
-                  width: 112px;
-                  height: 112px;
-                  border-radius: 26px;
-                  box-shadow: 0 12px 36px rgba(147, 51, 234, 0.55);
-                  margin-bottom: 18px;
-                }
-                h1 { font-size: 22px; margin: 0 0 8px; }
-                p { font-size: 14px; color: #E9D5FF; margin: 0 0 18px; }
-                button {
-                  background: linear-gradient(135deg, #F59E0B, #D97706);
-                  color: #1A0C2B;
-                  border: none;
-                  border-radius: 999px;
-                  padding: 12px 28px;
-                  font-weight: 800;
-                  font-size: 15px;
-                }
-              </style>
-            </head>
-            <body>
-              <div>
-                <img src="app-icon.png" alt="لمتنا شات" />
-                <h1>لمتنا شات</h1>
-                <p>جاري الاتصال بالخادم، تأكد من الاتصال بالإنترنت ثم أعد المحاولة.</p>
-                <button onclick="location.reload()">إعادة المحاولة</button>
-              </div>
-            </body>
-          </html>
-          HTML
-
-      - name: Generate Capacitor config
+      - name: Generate standalone Capacitor config (100% local dist/ — NO external server.url)
         run: |
           node -e '
             const fs = require("fs");
-            const rawUrl = (process.env.CLEAN_APP_URL || "").trim().replace(/\/+$/, "");
             const config = {
               appId: "com.lamtnachat.app",
-              appName: "Lamtnachat",
-              webDir: "capacitor-web",
+              appName: "لمتنا شات",
+              webDir: "dist",
               server: {
-                url: rawUrl,
-                cleartext: false,
-                androidScheme: "https"
+                androidScheme: "https",
+                hostname: "localhost"
               },
               android: {
                 allowMixedContent: false,
@@ -135,7 +119,7 @@ jobs:
               }
             };
             fs.writeFileSync("capacitor.config.json", JSON.stringify(config, null, 2));
-            console.log("Generated capacitor.config.json targeting:", rawUrl);
+            console.log("Generated standalone capacitor.config.json (bundled dist/, no remote server.url)");
           '
 
       - name: Add Android platform
@@ -152,15 +136,12 @@ jobs:
             SIZE="$2"
             FG_SIZE="$3"
             mkdir -p "$DIR"
-            # Standard square launcher icon (full-bleed purple cat logo)
             convert "$ICON" -resize "${SIZE}x${SIZE}" -depth 8 -strip "$DIR/ic_launcher.png"
-            # Round launcher icon (clean circle mask, zero white border)
             HALF=$((SIZE / 2))
             convert "$ICON" -resize "${SIZE}x${SIZE}" \
               \( +clone -alpha extract -fill black -colorize 100 -fill white -draw "circle ${HALF},${HALF} ${HALF},0" \) \
               -alpha off -compose CopyOpacity -composite \
               -depth 8 -strip "$DIR/ic_launcher_round.png"
-            # Android 8+ adaptive icon foreground (centered safe zone on purple gradient)
             convert "$FG" -resize "${FG_SIZE}x${FG_SIZE}" -depth 8 -strip "$DIR/ic_launcher_foreground.png"
           }
 
@@ -187,9 +168,9 @@ jobs:
           XML
 
           cp "$RES/mipmap-anydpi-v26/ic_launcher.xml" "$RES/mipmap-anydpi-v26/ic_launcher_round.xml"
-          echo "Successfully installed purple cat launcher icons across all Android densities."
+          echo "Installed purple cat launcher icons across all Android densities."
 
-      - name: Configure Android permissions (microphone & audio) and Arabic app name
+      - name: Configure Android permissions, hardware acceleration, and Arabic app name
         run: |
           python3 - <<'PY'
           import os
@@ -212,6 +193,12 @@ jobs:
           )
           if inject:
               text = text.replace("<application", inject + "\n    <application", 1)
+
+          if 'android:hardwareAccelerated=' not in text:
+              text = text.replace('<application', '<application android:hardwareAccelerated="true"', 1)
+          if 'android:usesCleartextTraffic=' not in text:
+              text = text.replace('<application', '<application android:usesCleartextTraffic="false"', 1)
+
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(text)
 
@@ -224,10 +211,10 @@ jobs:
                   f.write(st)
           PY
 
-      - name: Sync Capacitor Android project
+      - name: Sync bundled dist/ assets into Android project
         run: npx cap sync android
 
-      - name: Build Android APK
+      - name: Build Standalone Android APK
         working-directory: android
         run: |
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
@@ -257,8 +244,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: "لمتنا شات - Lamtnachat APK"
-          body: "ملف تثبيت تطبيق لمتنا شات (Lamtnachat.apk) الرسمي للأندرويد."
+          name: "لمتنا شات - Standalone Android APK"
+          body: "نسخة أندرويد مستقلة بالكامل من تطبيق لمتنا شات (Lamtnachat.apk) — الواجهة والأكواد والأصول الأساسية والأيقونة البنفسجية مدمجة داخل الملف نفسه."
           files: Lamtnachat.apk
           make_latest: "true"
         env:
