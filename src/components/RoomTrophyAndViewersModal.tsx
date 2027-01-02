@@ -166,13 +166,13 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-black/70 backdrop-blur-sm flex items-end justify-center"
+      className="fixed inset-0 z-[75] bg-black/70 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4"
       onClick={onClose}
     >
       <div
         dir="rtl"
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-w-lg max-h-[82vh] flex flex-col rounded-t-[28px] overflow-hidden border-t-2 border-x border-fuchsia-400/50 bg-gradient-to-b from-[#2A0A5E] via-[#170638] to-[#0B031D] shadow-[0_-16px_60px_rgba(124,58,237,0.55)]"
+        className="relative w-full max-w-md max-h-[82vh] flex flex-col rounded-[28px] overflow-hidden border-2 border-fuchsia-400/50 bg-gradient-to-b from-[#2A0A5E] via-[#170638] to-[#0B031D] shadow-[0_20px_60px_rgba(124,58,237,0.55)]"
       >
         {/* Ambient Purple Spotlight Beams */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-72 bg-[radial-gradient(ellipse_at_50%_0%,rgba(192,132,252,0.34),transparent_68%)]" />
@@ -440,13 +440,13 @@ export const RoomViewersListModal: React.FC<RoomViewersListModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-black/70 backdrop-blur-sm flex items-end justify-center"
+      className="fixed inset-0 z-[75] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
         dir="rtl"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md max-h-[75vh] flex flex-col rounded-t-3xl bg-gradient-to-b from-[#210B42] to-[#0E051E] border-t border-x border-[#FFD700]/35 overflow-hidden shadow-2xl"
+        className="w-full max-w-md max-h-[75vh] flex flex-col rounded-3xl bg-gradient-to-b from-[#210B42] to-[#0E051E] border border-[#FFD700]/35 overflow-hidden shadow-2xl"
       >
         <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
           <div className="flex items-center gap-2">

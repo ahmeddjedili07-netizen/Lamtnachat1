@@ -1639,15 +1639,15 @@ export function subscribeRoomSeats(
         const data = d.data() as RoomSeatDoc;
         const num = Number(data.seatNum || d.id);
         if (!Number.isFinite(num) || num < 1 || num > 30 || !data.uid) return;
-        const tsMs =
-          data.joinedAt?.toMillis?.() ??
-          data.updatedAt?.toMillis?.() ??
-          0;
+        const hasPendingWrite = d.metadata.hasPendingWrites || data.joinedAt === null;
+        const tsMs = hasPendingWrite
+          ? Number.MAX_SAFE_INTEGER
+          : (data.joinedAt?.toMillis?.() ?? data.updatedAt?.toMillis?.() ?? 0);
         const existing = bestSeatByUid.get(data.uid);
         if (
           !existing ||
           tsMs > existing.tsMs ||
-          (tsMs === existing.tsMs && num > existing.seatNum)
+          (tsMs === existing.tsMs && num < existing.seatNum)
         ) {
           bestSeatByUid.set(data.uid, {
             seatNum: num,

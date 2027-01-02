@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ConnectionState,
+  ParticipantEvent,
   Room,
   RoomEvent,
   Track,
@@ -99,6 +100,7 @@ export function useLiveKitVoiceRoom({
 
   const [voiceStatus, setVoiceStatus] = useState<LiveKitVoiceStatus>('idle');
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
+  const [localSpeaking, setLocalSpeaking] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [authUid, setAuthUid] = useState<string>(() => auth.currentUser?.uid ?? '');
 
@@ -366,10 +368,30 @@ export function useLiveKitVoiceRoom({
         detachRemoteAudioTrack(track);
       });
 
+      const syncSpeakers = () => {
+        if (cancelled) return;
+        const ids = new Set<string>();
+        if (room.localParticipant.isSpeaking) {
+          ids.add(room.localParticipant.identity);
+        }
+        room.remoteParticipants.forEach((p) => {
+          if (p.isSpeaking) ids.add(p.identity);
+        });
+        room.activeSpeakers.forEach((s) => ids.add(s.identity));
+        setActiveSpeakerIds(ids);
+      };
+
       room.on(RoomEvent.ActiveSpeakersChanged, (speakers: Participant[]) => {
         if (cancelled) return;
-        setActiveSpeakerIds(new Set(speakers.map((s) => s.identity)));
+        const ids = new Set<string>(speakers.map((s) => s.identity));
+        if (room.localParticipant.isSpeaking) ids.add(room.localParticipant.identity);
+        setActiveSpeakerIds(ids);
       });
+
+      room.on(RoomEvent.ParticipantConnected, (participant) => {
+        participant.on(ParticipantEvent.IsSpeakingChanged, syncSpeakers);
+      });
+      room.localParticipant.on(ParticipantEvent.IsSpeakingChanged, syncSpeakers);
 
       room.on(RoomEvent.AudioPlaybackStatusChanged, () => {
         if (cancelled) return;
@@ -396,17 +418,15 @@ export function useLiveKitVoiceRoom({
       try {
         await room.connect(resolvedWsUrl, payload.token, {
           autoSubscribe: true,
-          rtcConfig: {
-            iceServers: [
-              { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
-            ],
-          },
         });
         if (cancelled) {
           await room.disconnect();
           return;
         }
         setVoiceStatus('connected');
+        room.remoteParticipants.forEach((p) => {
+          p.on(ParticipantEvent.IsSpeakingChanged, syncSpeakers);
+        });
 
         // Attach any audio tracks that were already subscribed during connect
         room.remoteParticipants.forEach((participant) => {
@@ -526,9 +546,84 @@ export function useLiveKitVoiceRoom({
     };
   }, [voiceStatus, isOnMicSeat, isMuted, resumeAllAttachedAudio]);
 
+  // Instant local voice activity meter using the live published mic track (zero extra getUserMedia prompt)
+  useEffect(() => {
+    if (!enabled || !isOnMicSeat || isMuted || !authUid) {
+      setLocalSpeaking(false);
+      return;
+    }
+    let stopped = false;
+    let rafId = 0;
+    let ctx: AudioContext | null = null;
+    let source: MediaStreamAudioSourceNode | null = null;
+    let attachedTrackId = '';
+
+    const tick = () => {
+      if (stopped) return;
+      const room = roomRef.current;
+      const pub = room?.localParticipant.getTrackPublication(Track.Source.Microphone);
+      const mediaTrack = pub?.track?.mediaStreamTrack;
+      if (mediaTrack && mediaTrack.readyState === 'live' && mediaTrack.id !== attachedTrackId) {
+        attachedTrackId = mediaTrack.id;
+        try {
+          source?.disconnect();
+          if (ctx) void ctx.close();
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            ctx = new AudioCtx();
+            if (ctx.state === 'suspended') void ctx.resume();
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 256;
+            const stream = new MediaStream([mediaTrack]);
+            source = ctx.createMediaStreamSource(stream);
+            source.connect(analyser);
+            const data = new Uint8Array(analyser.frequencyBinCount);
+            const checkLevel = () => {
+              if (stopped || !ctx || mediaTrack.readyState !== 'live') {
+                setLocalSpeaking(false);
+                return;
+              }
+              analyser.getByteFrequencyData(data);
+              let sum = 0;
+              for (let i = 0; i < data.length; i++) sum += data[i];
+              const avg = sum / data.length;
+              setLocalSpeaking(avg > 12);
+              rafId = window.requestAnimationFrame(checkLevel);
+            };
+            rafId = window.requestAnimationFrame(checkLevel);
+            return;
+          }
+        } catch {
+          // Ignore analyser errors on restricted devices
+        }
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const startTimer = window.setTimeout(tick, 350);
+    return () => {
+      stopped = true;
+      window.clearTimeout(startTimer);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      source?.disconnect();
+      if (ctx) void ctx.close();
+      setLocalSpeaking(false);
+    };
+  }, [enabled, isOnMicSeat, isMuted, voiceStatus, authUid]);
+
+  const mergedSpeakerIds = (() => {
+    if (!localSpeaking || !authUid) return activeSpeakerIds;
+    if (activeSpeakerIds.has(authUid)) return activeSpeakerIds;
+    const next = new Set(activeSpeakerIds);
+    next.add(authUid);
+    return next;
+  })();
+
   return {
     voiceStatus,
-    activeSpeakerIds,
+    activeSpeakerIds: mergedSpeakerIds,
     audioPlaybackBlocked,
     unlockAudio,
     disconnectVoice,

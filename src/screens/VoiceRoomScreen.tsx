@@ -1268,7 +1268,16 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   const mergedMessages: RoomChatMessage[] = useMemo(() => {
     if (!isFirestoreRoom) return messages;
     const synced: RoomChatMessage[] = firestoreMessages
-      .filter((m) => !preExistingMsgIdsRef.current.has(m.id))
+      .filter((m) => {
+        if (preExistingMsgIdsRef.current.has(m.id)) return false;
+        const tsMs = m.createdAt?.toMillis?.();
+        const isMyFreshJoin = m.type === 'join' && m.senderUid === profile.id;
+        // Hide historical resolved messages before the initial baseline snapshot finishes
+        if (!initialMsgSnapshotDoneRef.current && !isMyFreshJoin && typeof tsMs === 'number') {
+          return false;
+        }
+        return true;
+      })
       .map((m) => {
         const matched = users.find((u) => u.id === m.senderUid);
         const isMe = m.senderUid === profile.id;
@@ -1762,6 +1771,90 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
           });
 
           if (!apiRes.ok || !apiRes.draw) {
+            if (apiRes.endpointMissing) {
+              // Standalone LiveKit VPS has no /api/lucky/draw route — execute as a real atomic Firestore gift
+              // so coins, recipient diamonds, Room Cup, Leaderboards, chat, and room animations ALL sync live!
+              const ok = await Promise.resolve(
+                onSendGift(job.gift.id, job.gift.name, job.unitPrice * recipientCount, {
+                  quantity: job.qty,
+                  categoryLabel: 'هدايا الحظ',
+                  roomId: roomId || 'room_default',
+                  unitPrice: job.unitPrice,
+                  recipients: job.recipients.map((r) => ({ uid: r.uid, name: r.name })),
+                  optimisticDeducted: true,
+                }),
+              );
+              pendingCostRef.current = Math.max(0, pendingCostRef.current - job.totalCoins);
+              if (!ok && !isInfiniteCoins) {
+                syncDisplayedCoins();
+                continue;
+              }
+              if (!isInfiniteCoins) {
+                confirmedCoinsRef.current = Math.max(0, confirmedCoinsRef.current - job.totalCoins);
+                syncDisplayedCoins();
+              }
+              if (job.tapNumber === 1) {
+                setMessages((prev) => [
+                  ...prev.slice(-100),
+                  {
+                    id: `g-lky-${job.id}`,
+                    sender: profile.name,
+                    senderUid: profile.id,
+                    senderAvatar: profile.avatar,
+                    kind: 'gift',
+                    text: `أرسل ${job.gift.name}${job.qty > 1 ? ` ×${job.qty}` : ''} إلى ${job.recipientLabel} (-${job.totalCoins.toLocaleString('en-US')} كونز)`,
+                    giftId: job.gift.id,
+                    wealthLevel: profile.wealthLevel,
+                    createdAtMs: Date.now(),
+                  },
+                ]);
+                onToast(
+                  `تم إرسال ${job.gift.name}${job.qty > 1 ? ` ×${job.qty}` : ''} (-${job.totalCoins.toLocaleString('en-US')} كونز)`,
+                );
+              }
+              if (isFirestoreRoom && profile.id) {
+                if (job.tapNumber === 1) {
+                  void sendRoomMessageInFirestore({
+                    roomId,
+                    senderUid: profile.id,
+                    senderAccountId: profile.accountId,
+                    senderName: profile.name,
+                    senderAvatar: profile.avatar,
+                    senderVipTier: profile.vipTier,
+                    senderRole: isHost ? 'host' : isModerator ? 'mod' : 'guest',
+                    type: 'gift',
+                    text: `أرسل ${job.gift.name}${job.qty > 1 ? ` ×${job.qty}` : ''} إلى ${job.recipientLabel}`,
+                  });
+                }
+                void broadcastRoomGiftEvent(roomId, {
+                  senderUid: profile.id,
+                  senderName: profile.name,
+                  senderAvatar: profile.avatar,
+                  recipientName: job.recipientLabel,
+                  recipientUids,
+                  recipientNames,
+                  recipientSeats,
+                  giftId: job.gift.id,
+                  giftName: job.gift.name,
+                  categoryLabel: 'هدايا الحظ',
+                  quantity: job.qty,
+                  unitPrice: job.unitPrice,
+                  totalCoins: job.totalCoins,
+                  isLucky: true,
+                  luckyGiftId: job.gift.luckyGiftId,
+                  isWin: false,
+                  multiplier: 0,
+                  prizeCoins: 0,
+                }).then((evId) => {
+                  if (evId) {
+                    localBroadcastIdsRef.current.add(evId);
+                  } else {
+                    onToast('تعذر بث عرض الهدية لباقي الغرفة — تأكد من الاتصال');
+                  }
+                });
+              }
+              continue;
+            }
             pendingCostRef.current = Math.max(0, pendingCostRef.current - job.totalCoins);
             syncDisplayedCoins();
             onToast(apiRes.error || 'تعذر تنفيذ السحب على الخادم حالياً');
@@ -1886,8 +1979,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
             }),
           );
           if (!ok && !isInfiniteCoins) {
-            abortComboForInsufficientCoins(confirmedCoinsRef.current);
-            return;
+            pendingCostRef.current = Math.max(0, pendingCostRef.current - job.totalCoins);
+            syncDisplayedCoins();
+            continue;
           }
           pendingCostRef.current = Math.max(0, pendingCostRef.current - job.totalCoins);
           if (!isInfiniteCoins) {
@@ -3074,11 +3168,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
 
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end justify-center"
+            className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={() => setSelectedSeat(null)}
           >
             <div
-              className="w-full max-w-md rounded-t-3xl bg-white text-slate-900 overflow-hidden shadow-2xl"
+              className="w-full max-w-sm rounded-3xl bg-white text-slate-900 overflow-hidden shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             >
               {isOtherOnSelected && seatOcc?.uid ? (
@@ -3293,11 +3387,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* Host & Moderator Incoming Mic Requests Approval Drawer */}
       {showMicRequestsDrawer && isHostOrMod && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowMicRequestsDrawer(false)}
         >
           <div
-            className="w-full max-w-md rounded-t-3xl bg-[#1A0D30] border-t border-amber-400/35 p-5 shadow-2xl max-h-[70vh] flex flex-col"
+            className="w-full max-w-sm rounded-3xl bg-[#1A0D30] border border-amber-400/35 p-5 shadow-2xl max-h-[75vh] flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
@@ -3370,11 +3464,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* Room Tools Drawer */}
       {showToolsDrawer && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowToolsDrawer(false)}
         >
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-[#1A1033] border-t border-purple-300/25 p-5 shadow-2xl"
+            className="w-full max-w-md rounded-3xl bg-[#1A1033] border border-purple-300/25 p-5 shadow-2xl max-h-[82vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-extrabold text-white mb-4">اعدادات الغرفة</h2>
@@ -3541,11 +3635,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* Mic Layout Selector Sheet */}
       {showMicLayoutSheet && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowMicLayoutSheet(false)}
         >
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-[#191130] border-t border-purple-300/25 p-5 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-[#191130] border border-purple-300/25 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-extrabold text-white mb-4">وضع المايك</h2>
@@ -3600,11 +3694,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* Mic Appearance Sheet */}
       {showMicAppearanceSheet && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowMicAppearanceSheet(false)}
         >
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-[#191130] border-t border-purple-300/25 p-5 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-[#191130] border border-purple-300/25 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-extrabold text-white mb-5">مظهر الميكروفون</h2>
@@ -3636,11 +3730,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* PK Mode Sheet */}
       {showPkSheet && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowPkSheet(false)}
         >
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-[#191130] border-t border-purple-300/25 p-5 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-[#191130] border border-purple-300/25 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h2 className="text-base font-extrabold text-white mb-1">اختر وضع PK</h2>
@@ -4406,11 +4500,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* Room Background Sheet (Lion Primary Default + Permanent Gallery + Paid 24h/3,000 & 7d/20,000 Custom Upload) */}
       {showRoomBgSheet && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowRoomBgSheet(false)}
         >
           <div
-            className="w-full max-w-lg max-h-[84vh] overflow-y-auto rounded-t-3xl bg-[#191130] border-t border-[#FFD700]/40 p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md max-h-[84vh] overflow-y-auto rounded-3xl bg-[#191130] border border-[#FFD700]/40 p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -4582,11 +4676,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {/* Reactions Picker (No Emojis!) */}
       {showReactionTray && (
         <div
-          className="fixed inset-0 z-50 bg-black/55 flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4"
           onClick={() => setShowReactionTray(false)}
         >
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-[#1A1033] border-t border-purple-300/25 p-5 shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-[#1A1033] border border-purple-300/25 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-sm font-bold text-white mb-4">تفاعلات فورية على المايك</h3>
@@ -4976,11 +5070,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
         const latestUser = users.find((u) => u.id === miniProfileUser.id) ?? miniProfileUser;
         return (
           <div
-            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end justify-center"
+            className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
             onClick={() => setMiniProfileUser(null)}
           >
             <div
-              className="relative w-full max-w-md rounded-t-3xl bg-gradient-to-b from-[#2A0E4D] via-[#1B0833] to-[#120424] border-t border-purple-300/40 overflow-hidden shadow-2xl pb-6"
+              className="relative w-full max-w-sm rounded-3xl bg-gradient-to-b from-[#2A0E4D] via-[#1B0833] to-[#120424] border border-purple-300/40 overflow-hidden shadow-2xl pb-6"
               onClick={(e) => e.stopPropagation()}
             >
               {/* Eagle decorative header backdrop */}

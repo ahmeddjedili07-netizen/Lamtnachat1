@@ -1002,11 +1002,11 @@ export const PublicProfileScreen: React.FC<PublicProfileProps> = ({
       {/* More Menu Bottom Sheet */}
       {showMoreMenu && targetUser && (
         <div
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end justify-center"
+          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setShowMoreMenu(false)}
         >
           <div
-            className="w-full max-w-md rounded-t-3xl bg-white text-slate-900 overflow-hidden shadow-2xl"
+            className="w-full max-w-sm rounded-3xl bg-white text-slate-900 overflow-hidden shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <button

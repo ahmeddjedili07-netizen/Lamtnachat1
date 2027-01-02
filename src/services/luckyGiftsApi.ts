@@ -112,19 +112,41 @@ export async function executeServerLuckyDraw(params: {
   recipients: LuckyRecipientSnapshot[];
   senderName: string;
   senderAvatar?: string;
-}): Promise<LuckyDrawApiResponse> {
-  const headers = await getBearerHeaders();
-  const resp = await fetch(apiUrl('/api/lucky/draw'), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
-  const data = (await resp.json()) as LuckyDrawApiResponse;
-  if (!resp.ok || !data.ok) {
+}): Promise<LuckyDrawApiResponse & { endpointMissing?: boolean }> {
+  try {
+    const headers = await getBearerHeaders();
+    const resp = await fetch(apiUrl('/api/lucky/draw'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const text = await resp.text();
+    let data: LuckyDrawApiResponse = { ok: false };
+    try {
+      data = (text ? JSON.parse(text) : {}) as LuckyDrawApiResponse;
+    } catch {
+      return {
+        ok: false,
+        endpointMissing: resp.status === 404,
+        error:
+          resp.status === 404
+            ? 'خادم هدايا الحظ غير مفعّل على السيرفر الحالي.'
+            : `استجابة غير صالحة من خادم الهدايا (${resp.status}).`,
+      };
+    }
+    if (!resp.ok || !data.ok) {
+      return {
+        ok: false,
+        endpointMissing: resp.status === 404,
+        error: data.error || 'تعذر تنفيذ السحب على الخادم.',
+      };
+    }
+    return data;
+  } catch {
     return {
       ok: false,
-      error: data.error || 'تعذر تنفيذ السحب على الخادم.',
+      endpointMissing: true,
+      error: 'تعذر الوصول إلى خادم سحب الحظ.',
     };
   }
-  return data;
 }

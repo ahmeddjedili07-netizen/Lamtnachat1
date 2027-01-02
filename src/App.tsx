@@ -244,10 +244,12 @@ const MobilePhoneShell: React.FC<{
 
     <div
       id="lamtna-mobile-shell"
-      className="relative w-full min-h-[100dvh] sm:min-h-0 sm:max-w-[430px] sm:h-[min(100dvh-24px,932px)] sm:rounded-[34px] sm:border sm:border-white/15 sm:shadow-[0_28px_90px_rgba(0,0,0,0.85)] sm:overflow-y-auto overflow-x-hidden bg-[#0B0614] sm:[transform:translate3d(0,0,0)]"
+      className="relative w-full min-h-[100dvh] sm:min-h-0 sm:max-w-[430px] sm:h-[min(100dvh-24px,932px)] sm:rounded-[34px] sm:border sm:border-white/15 sm:shadow-[0_28px_90px_rgba(0,0,0,0.85)] sm:overflow-hidden overflow-x-hidden bg-[#0B0614] sm:[transform:translate3d(0,0,0)]"
     >
-      <OfflineIndicator />
-      {children}
+      <div className="w-full min-h-[100dvh] sm:min-h-0 sm:h-full sm:overflow-y-auto sm:overflow-x-hidden">
+        <OfflineIndicator />
+        {children}
+      </div>
     </div>
   </div>
 );
