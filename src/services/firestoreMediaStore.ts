@@ -83,6 +83,76 @@ export function isPersistableMediaUrl(url?: string): url is string {
   );
 }
 
+const IDB_NAME = 'lamtna_fsmedia_v1';
+const IDB_STORE = 'blobs';
+let idbPromise: Promise<IDBDatabase | null> | null = null;
+
+function openMediaIdb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const dbInst = req.result;
+        if (!dbInst.objectStoreNames.contains(IDB_STORE)) {
+          dbInst.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+  return idbPromise;
+}
+
+async function readMediaFromIdb(key: string): Promise<{ base64: string; mime: string } | null> {
+  const dbInst = await openMediaIdb();
+  if (!dbInst) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = dbInst.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(key);
+      req.onsuccess = () => {
+        const val = req.result as { base64?: string; mime?: string } | undefined;
+        if (val && typeof val.base64 === 'string' && val.base64.length > 0) {
+          resolve({ base64: val.base64, mime: val.mime || 'image/jpeg' });
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeMediaToIdb(key: string, base64: string, mime: string): Promise<void> {
+  if (!base64) return;
+  const dbInst = await openMediaIdb();
+  if (!dbInst) return;
+  try {
+    const tx = dbInst.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).put({ base64, mime }, key);
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+async function deleteMediaFromIdb(key: string): Promise<void> {
+  const dbInst = await openMediaIdb();
+  if (!dbInst) return;
+  try {
+    const tx = dbInst.transaction(IDB_STORE, 'readwrite');
+    tx.objectStore(IDB_STORE).delete(key);
+  } catch {
+    // Ignore
+  }
+}
+
 /**
  * Deletes a previously uploaded `fsmedia://{mediaId}` document (and any chunks)
  * when a user replaces their avatar, cover, room cover, or room background.
@@ -106,6 +176,7 @@ export async function deleteFirestoreMediaUrl(url?: string): Promise<void> {
       await Promise.all(chunkSnap.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
     }
     await deleteDoc(mediaRef);
+    await deleteMediaFromIdb(url);
     const cached = memoryUrlCache.get(url);
     if (cached) {
       try {
@@ -175,14 +246,16 @@ export async function uploadBlobToFirestoreMedia(
   }
 
   const canonicalUrl = `${FSMEDIA_PREFIX}${mediaId}`;
-  // Cache immediately in memory so the uploader sees zero delay
+  // Cache immediately in memory and IndexedDB so the uploader sees zero delay across restarts
   const objectUrl = URL.createObjectURL(blob);
   memoryUrlCache.set(canonicalUrl, objectUrl);
+  void writeMediaToIdb(canonicalUrl, base64, safeContentType);
   return canonicalUrl;
 }
 
 /**
  * Resolves a `fsmedia://{mediaId}` reference into a cached browser Blob URL.
+ * Checks memory cache -> IndexedDB persistent cache -> Firestore (with fallback & retry).
  * Non-fsmedia URLs are returned untouched.
  */
 export async function resolveFirestoreMediaUrl(url: string): Promise<string> {
@@ -201,29 +274,66 @@ export async function resolveFirestoreMediaUrl(url: string): Promise<string> {
 
   const task = (async () => {
     try {
+      // 1. Check persistent IndexedDB cache first (instant on APK restarts / offline)
+      const idbHit = await readMediaFromIdb(url);
+      if (idbHit) {
+        const blob = base64ToBlob(idbHit.base64, idbHit.mime);
+        const objectUrl = URL.createObjectURL(blob);
+        memoryUrlCache.set(url, objectUrl);
+        return objectUrl;
+      }
+
+      // 2. Fetch from Firestore (with 1 transient retry)
       await auth.authStateReady();
       if (!auth.currentUser) return '';
-      const snap = await getDoc(doc(db, 'uploadedMedia', mediaId));
-      if (!snap.exists()) return '';
-      const data = snap.data() as {
+
+      let data: {
         contentType?: string;
         chunkCount?: number;
         dataBase64?: string;
-      };
+      } | null = null;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const snap = await getDoc(doc(db, 'uploadedMedia', mediaId));
+          if (!snap.exists()) return '';
+          data = snap.data() as {
+            contentType?: string;
+            chunkCount?: number;
+            dataBase64?: string;
+          };
+          break;
+        } catch (fetchErr) {
+          if (attempt === 1) throw fetchErr;
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+      if (!data) return '';
+
       const mime = data.contentType || 'image/jpeg';
       let fullBase64 = '';
 
       if (typeof data.dataBase64 === 'string' && data.dataBase64.length > 0) {
         fullBase64 = data.dataBase64;
       } else if (typeof data.chunkCount === 'number' && data.chunkCount > 0) {
-        const chunkSnap = await getDocs(
-          query(
-            collection(db, 'uploadedMedia', mediaId, 'chunks'),
-            orderBy('index', 'asc'),
-            limit(MAX_CHUNKS + 2),
-          ),
-        );
-        const parts = chunkSnap.docs
+        let chunkDocs;
+        try {
+          const chunkSnap = await getDocs(
+            query(
+              collection(db, 'uploadedMedia', mediaId, 'chunks'),
+              orderBy('index', 'asc'),
+              limit(MAX_CHUNKS + 2),
+            ),
+          );
+          chunkDocs = chunkSnap.docs;
+        } catch {
+          // Fallback without orderBy in case index isn't ready
+          const fallbackSnap = await getDocs(
+            query(collection(db, 'uploadedMedia', mediaId, 'chunks'), limit(MAX_CHUNKS + 2)),
+          );
+          chunkDocs = fallbackSnap.docs;
+        }
+        const parts = chunkDocs
           .map((d) => d.data() as { index?: number; dataBase64?: string })
           .sort((a, b) => Number(a.index ?? 0) - Number(b.index ?? 0))
           .map((c) => c.dataBase64 || '');
@@ -234,6 +344,7 @@ export async function resolveFirestoreMediaUrl(url: string): Promise<string> {
       const blob = base64ToBlob(fullBase64, mime);
       const objectUrl = URL.createObjectURL(blob);
       memoryUrlCache.set(url, objectUrl);
+      void writeMediaToIdb(url, fullBase64, mime);
       return objectUrl;
     } catch (err) {
       console.warn('resolveFirestoreMediaUrl failed:', url, err);
@@ -249,7 +360,7 @@ export async function resolveFirestoreMediaUrl(url: string): Promise<string> {
 
 /**
  * React hook that synchronously returns standard URLs or cached fsmedia Blob URLs,
- * and transparently hydrates uncached `fsmedia://` assets from Firestore.
+ * and transparently hydrates uncached `fsmedia://` assets from IndexedDB / Firestore.
  */
 export function useResolvedMediaUrl(url?: string): string | undefined {
   const [resolved, setResolved] = useState<string | undefined>(() => {
@@ -273,11 +384,21 @@ export function useResolvedMediaUrl(url?: string): string | undefined {
       return;
     }
     let active = true;
-    void resolveFirestoreMediaUrl(url).then((result) => {
-      if (active) setResolved(result || undefined);
-    });
+    let retryTimer: number | null = null;
+    const run = (isRetry: boolean) => {
+      void resolveFirestoreMediaUrl(url).then((result) => {
+        if (!active) return;
+        if (result) {
+          setResolved(result);
+        } else if (!isRetry) {
+          retryTimer = window.setTimeout(() => run(true), 1200);
+        }
+      });
+    };
+    run(false);
     return () => {
       active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
   }, [url]);
 

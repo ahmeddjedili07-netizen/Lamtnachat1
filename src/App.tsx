@@ -60,6 +60,7 @@ import {
   ROOM_IDLE_HIDE_MS,
   sendDirectMessageInFirestore,
   subscribeAgencyConfig,
+  subscribeAndClaimIncomingGiftDiamonds,
   subscribeDmMessages,
   subscribeGlobalGiftCredits,
   subscribeMyDmThreads,
@@ -142,7 +143,9 @@ import type { RechargeAgencyAccount } from './types/rechargeAgency';
 import { startGlobalAppPreSync } from './services/wessalStorage';
 import {
   getEquippedStoreLoadout,
+  inventoryToLoadout,
   loadUserStoreInventory,
+  subscribeUserStoreInventoryCloud,
   type EquippedStoreLoadout,
   type OwnedStoreAsset,
 } from './utils/storeInventory';
@@ -241,7 +244,7 @@ const MobilePhoneShell: React.FC<{
 
     <div
       id="lamtna-mobile-shell"
-      className="relative w-full min-h-[100dvh] sm:min-h-0 sm:max-w-[430px] sm:h-[min(100dvh-24px,932px)] sm:rounded-[34px] sm:border sm:border-white/15 sm:shadow-[0_28px_90px_rgba(0,0,0,0.85)] overflow-y-auto overflow-x-hidden bg-[#0B0614] [transform:translate3d(0,0,0)]"
+      className="relative w-full min-h-[100dvh] sm:min-h-0 sm:max-w-[430px] sm:h-[min(100dvh-24px,932px)] sm:rounded-[34px] sm:border sm:border-white/15 sm:shadow-[0_28px_90px_rgba(0,0,0,0.85)] sm:overflow-y-auto overflow-x-hidden bg-[#0B0614] sm:[transform:translate3d(0,0,0)]"
     >
       <OfflineIndicator />
       {children}
@@ -494,6 +497,20 @@ export default function App() {
 
     const unsubRooms = subscribeRooms(setLiveRooms);
     const unsubGlobalGifts = subscribeGlobalGiftCredits(setGlobalGiftCredits);
+    const unsubClaimDiamonds = subscribeAndClaimIncomingGiftDiamonds(uid, (claimed) => {
+      showToast(`وصلتك هدية بقيمة +${claimed.toLocaleString('en-US')} ألماسة`);
+    });
+    const unsubStoreInv = subscribeUserStoreInventoryCloud(uid, (mergedInv) => {
+      const nextEq = inventoryToLoadout(mergedInv);
+      setEquippedLoadout(nextEq);
+      lastRemoteLoadoutRef.current = {
+        frame: nextEq.frame?.url || '',
+        wave: nextEq.wave?.url || '',
+        entry: nextEq.entry?.url || '',
+        bubble: nextEq.bubble?.url || '',
+        banner: nextEq.banner?.url || '',
+      };
+    });
     const unsubMyPublicProfile = subscribeOwnPublicProfile(uid, setMyOwnPublicProfileDoc);
     const unsubProfiles = subscribePublicProfiles(setPublicProfiles);
     const unsubFollows = subscribeUserRelations(uid, 'follows', (items) => {
@@ -543,6 +560,8 @@ export default function App() {
       unsubMyRechargeAgency();
       unsubRooms();
       unsubGlobalGifts();
+      unsubClaimDiamonds();
+      unsubStoreInv();
       unsubMyPublicProfile();
       unsubProfiles();
       unsubFollows();
@@ -839,7 +858,19 @@ export default function App() {
       }
     };
     const onPageExit = () => {
-      void leaveRoomSessionInFirestore(roomId, uid);
+      const p = heartbeatUserRef.current;
+      void leaveRoomSessionInFirestore(
+        roomId,
+        uid,
+        p
+          ? {
+              name: p.displayName,
+              avatar: p.photoURL,
+              accountId: p.accountId,
+              isHost: isHostOfJoinedRoom,
+            }
+          : { isHost: isHostOfJoinedRoom },
+      );
     };
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageExit);
@@ -911,28 +942,39 @@ export default function App() {
       slot: 'frame' | 'wave' | 'entry' | 'bubble' | 'banner',
       sectionId: OwnedStoreAsset['sectionId'],
       sectionLabel: string,
-    ): OwnedStoreAsset => ({
-      fullPath: `firestore:${slot}:${url}`,
-      name: sectionLabel,
-      url,
-      kind: kind === 'svga' || kind === 'video' ? kind : 'image',
-      sectionId,
-      sectionLabel,
-      priceCoins: 0,
-      durationDays: 30,
-      purchasedAt: Date.now(),
-      expiresAt: 0,
-      permanent: true,
-      source: 'store',
-      bagSlot: slot,
-    });
+      rawExpiresAt?: number,
+    ): OwnedStoreAsset => {
+      const exp = typeof rawExpiresAt === 'number' && rawExpiresAt > 0 ? rawExpiresAt : 0;
+      return {
+        fullPath: `firestore:${slot}:${url}`,
+        name: sectionLabel,
+        url,
+        kind: kind === 'svga' || kind === 'video' ? kind : 'image',
+        sectionId,
+        sectionLabel,
+        priceCoins: 0,
+        durationDays: 30,
+        purchasedAt: Date.now(),
+        expiresAt: exp,
+        permanent: exp === 0,
+        source: 'store',
+        bagSlot: slot,
+      };
+    };
+
+    const nowMs = Date.now();
+    const aliveUrl = (url?: string, exp?: number) => {
+      if (!url) return '';
+      if (typeof exp === 'number' && exp > 0 && exp <= nowMs) return '';
+      return url;
+    };
 
     const remoteUrls = {
-      frame: myPublicProfileDoc.equippedFrameUrl || '',
-      wave: myPublicProfileDoc.equippedWaveUrl || '',
-      entry: myPublicProfileDoc.equippedEntryUrl || '',
-      bubble: myPublicProfileDoc.equippedBubbleUrl || '',
-      banner: myPublicProfileDoc.equippedBannerUrl || '',
+      frame: aliveUrl(myPublicProfileDoc.equippedFrameUrl, myPublicProfileDoc.equippedFrameExpiresAt),
+      wave: aliveUrl(myPublicProfileDoc.equippedWaveUrl, myPublicProfileDoc.equippedWaveExpiresAt),
+      entry: aliveUrl(myPublicProfileDoc.equippedEntryUrl, myPublicProfileDoc.equippedEntryExpiresAt),
+      bubble: aliveUrl(myPublicProfileDoc.equippedBubbleUrl, myPublicProfileDoc.equippedBubbleExpiresAt),
+      banner: aliveUrl(myPublicProfileDoc.equippedBannerUrl, myPublicProfileDoc.equippedBannerExpiresAt),
     };
     const prevRemote = lastRemoteLoadoutRef.current;
 
@@ -946,25 +988,29 @@ export default function App() {
         kind: 'svga' | 'video' | 'image' | undefined,
         sectionId: OwnedStoreAsset['sectionId'],
         label: string,
+        exp?: number,
       ) => {
         const hadRemoteBefore = Object.prototype.hasOwnProperty.call(prevRemote, slot);
         const remoteChanged = hadRemoteBefore && prevRemote[slot] !== url;
         if (url) {
           if (!prev[slot] || (remoteChanged && prev[slot]?.url !== url)) {
-            next[slot] = makeRemoteAsset(url, kind, slot, sectionId, label);
+            next[slot] = makeRemoteAsset(url, kind, slot, sectionId, label, exp);
             changed = true;
           }
         } else if (remoteChanged && prev[slot]) {
-          next[slot] = null;
-          changed = true;
+          // Only clear if the current local item actually matches what was previously on remote
+          if (prev[slot]?.url === prevRemote[slot]) {
+            next[slot] = null;
+            changed = true;
+          }
         }
       };
 
-      syncSlot('frame', remoteUrls.frame, myPublicProfileDoc.equippedFrameKind, 'frames', 'إطار رمزي');
-      syncSlot('wave', remoteUrls.wave, myPublicProfileDoc.equippedWaveKind, 'waves', 'موجة صوت');
-      syncSlot('entry', remoteUrls.entry, myPublicProfileDoc.equippedEntryKind, 'entries', 'دخولية غرفة');
-      syncSlot('bubble', remoteUrls.bubble, myPublicProfileDoc.equippedBubbleKind, 'bundles', 'فقاعة دردشة');
-      syncSlot('banner', remoteUrls.banner, myPublicProfileDoc.equippedBannerKind, 'banners', 'بانر دخول');
+      syncSlot('frame', remoteUrls.frame, myPublicProfileDoc.equippedFrameKind, 'frames', 'إطار رمزي', myPublicProfileDoc.equippedFrameExpiresAt);
+      syncSlot('wave', remoteUrls.wave, myPublicProfileDoc.equippedWaveKind, 'waves', 'موجة صوت', myPublicProfileDoc.equippedWaveExpiresAt);
+      syncSlot('entry', remoteUrls.entry, myPublicProfileDoc.equippedEntryKind, 'entries', 'دخولية غرفة', myPublicProfileDoc.equippedEntryExpiresAt);
+      syncSlot('bubble', remoteUrls.bubble, myPublicProfileDoc.equippedBubbleKind, 'bundles', 'فقاعة دردشة', myPublicProfileDoc.equippedBubbleExpiresAt);
+      syncSlot('banner', remoteUrls.banner, myPublicProfileDoc.equippedBannerKind, 'banners', 'بانر دخول', myPublicProfileDoc.equippedBannerExpiresAt);
 
       return changed ? next : prev;
     });
@@ -974,14 +1020,19 @@ export default function App() {
     firebaseUser,
     myPublicProfileDoc?.equippedFrameUrl,
     myPublicProfileDoc?.equippedFrameKind,
+    myPublicProfileDoc?.equippedFrameExpiresAt,
     myPublicProfileDoc?.equippedWaveUrl,
     myPublicProfileDoc?.equippedWaveKind,
+    myPublicProfileDoc?.equippedWaveExpiresAt,
     myPublicProfileDoc?.equippedEntryUrl,
     myPublicProfileDoc?.equippedEntryKind,
+    myPublicProfileDoc?.equippedEntryExpiresAt,
     myPublicProfileDoc?.equippedBubbleUrl,
     myPublicProfileDoc?.equippedBubbleKind,
+    myPublicProfileDoc?.equippedBubbleExpiresAt,
     myPublicProfileDoc?.equippedBannerUrl,
     myPublicProfileDoc?.equippedBannerKind,
+    myPublicProfileDoc?.equippedBannerExpiresAt,
   ]);
 
   const followingUsers = useMemo(() => {
@@ -1282,7 +1333,16 @@ export default function App() {
     try {
       await sharedDisconnectVoice();
       if (firebaseUser && joinedRoomId) {
-        await leaveRoomSessionInFirestore(joinedRoomId, firebaseUser.uid);
+        const isLeavingHost =
+          joinedRoomId === firebaseUser.uid ||
+          liveRooms.some((r) => r.id === joinedRoomId && r.hostId === firebaseUser.uid);
+        await leaveRoomSessionInFirestore(joinedRoomId, firebaseUser.uid, {
+          name: liveProfile.name,
+          avatar: liveProfile.avatar,
+          accountId: liveProfile.accountId,
+          vipTier: liveProfile.vipTier,
+          isHost: isLeavingHost,
+        });
       }
       setMinimizedRoom(null);
       setJoinedRoomId(null);
@@ -1871,7 +1931,16 @@ export default function App() {
       void sharedDisconnectVoice();
       setMyJoinedRoomMuted(false);
       if (firebaseUser) {
-        void leaveRoomSessionInFirestore(joinedRoomId, firebaseUser.uid);
+        const isLeavingHost =
+          joinedRoomId === firebaseUser.uid ||
+          liveRooms.some((r) => r.id === joinedRoomId && r.hostId === firebaseUser.uid);
+        void leaveRoomSessionInFirestore(joinedRoomId, firebaseUser.uid, {
+          name: liveProfile.name,
+          avatar: liveProfile.avatar,
+          accountId: liveProfile.accountId,
+          vipTier: liveProfile.vipTier,
+          isHost: isLeavingHost,
+        });
       }
     }
 
@@ -2043,7 +2112,16 @@ export default function App() {
     setMyJoinedRoomMuted(false);
     setJoinedRoomSeats({});
     if (firebaseUser) {
-      void leaveRoomSessionInFirestore(activeId, firebaseUser.uid);
+      const isLeavingHost =
+        activeId === firebaseUser.uid ||
+        liveRooms.some((r) => r.id === activeId && r.hostId === firebaseUser.uid);
+      void leaveRoomSessionInFirestore(activeId, firebaseUser.uid, {
+        name: liveProfile.name,
+        avatar: liveProfile.avatar,
+        accountId: liveProfile.accountId,
+        vipTier: liveProfile.vipTier,
+        isHost: isLeavingHost,
+      });
     }
     setJoinedRoomId((prev) => (prev === activeId ? null : prev));
     setMinimizedRoom((prev) => (prev?.id === activeId ? null : prev));
@@ -2313,6 +2391,14 @@ export default function App() {
 
   const handleLoadoutChange = (loadout: EquippedStoreLoadout) => {
     setEquippedLoadout(loadout);
+    // Sync ref immediately so stale publicProfiles snapshots never revert a fresh equip/unequip
+    lastRemoteLoadoutRef.current = {
+      frame: loadout.frame?.url || '',
+      wave: loadout.wave?.url || '',
+      entry: loadout.entry?.url || '',
+      bubble: loadout.bubble?.url || '',
+      banner: loadout.banner?.url || '',
+    };
     if (!firebaseUser) return;
     const inv = loadUserStoreInventory(firebaseUser.uid);
     const items = Object.values(inv.items);
@@ -3171,13 +3257,13 @@ export default function App() {
           );
         })()}
 
-        {/* Mobile Royal Bottom Navigation Bar (always visible on main tabs) */}
+        {/* Mobile Royal Bottom Navigation Bar (rigidly anchored to viewport bottom on mobile & desktop frame) */}
         {isMainTabView && (
           <nav
             aria-label="التنقل الرئيسي"
-            className="fixed bottom-0 inset-x-0 z-40 h-20 bg-gradient-to-t from-[#160409]/98 via-[#2C0712]/95 to-[#1D0514]/88 backdrop-blur-xl border-t border-[#FFD700]/40 shadow-[0_-12px_36px_rgba(0,0,0,0.65)]"
+            className="fixed bottom-0 inset-x-0 z-40 min-h-[5rem] pb-[env(safe-area-inset-bottom)] bg-gradient-to-t from-[#160409] via-[#2C0712]/98 to-[#1D0514]/95 backdrop-blur-xl border-t border-[#FFD700]/40 shadow-[0_-12px_36px_rgba(0,0,0,0.65)]"
           >
-            <div className="h-full max-w-md mx-auto grid grid-cols-4 items-center px-2">
+            <div className="h-20 max-w-md mx-auto grid grid-cols-4 items-center px-2">
               {navItems.map((item) => {
                 const active = activeTab === item.id;
                 return (
@@ -3186,17 +3272,17 @@ export default function App() {
                     type="button"
                     onClick={() => switchTab(item.id)}
                     aria-label={item.label}
-                    className="relative h-full flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+                    className="relative h-full w-full flex flex-col items-center justify-center gap-0.5 shrink-0 cursor-pointer"
                   >
                     {active && (
                       <span className="absolute top-0 w-10 h-0.5 rounded-full bg-gradient-to-l from-[#FFF3B0] via-[#FFD700] to-[#B45309] shadow-[0_0_10px_#FFD700]" />
                     )}
-                    <div className="relative">
+                    <div className="relative w-10 h-10 flex items-center justify-center shrink-0">
                       <BottomNavRoyalIcon kind={item.id} active={active} />
                     </div>
                     <span
-                      className={`text-[11px] font-extrabold transition-colors ${
-                        active ? 'text-[#FFE066]' : 'text-white/65'
+                      className={`text-[11px] font-extrabold leading-none whitespace-nowrap transition-colors ${
+                        active ? 'text-[#FFE066]' : 'text-white/70'
                       }`}
                     >
                       {item.label}

@@ -26,6 +26,7 @@ import {
   loadUserStoreInventory,
   purchaseStoreAsset,
   equipStoreAsset,
+  subscribeUserStoreInventoryCloud,
   type EquippedStoreLoadout,
   type OwnedStoreAsset,
   type StoreCategoryId,
@@ -119,6 +120,9 @@ export const WessalStoreBrowser: React.FC<WessalStoreBrowserProps> = ({
 
   useEffect(() => {
     setInventory(loadUserStoreInventory(uid));
+    return subscribeUserStoreInventoryCloud(uid, (cloudMerged) => {
+      setInventory(cloudMerged);
+    });
   }, [uid]);
 
   const loadSection = useCallback(async (cfg: StoreSectionConfig, forceRefresh = false) => {
@@ -203,7 +207,7 @@ export const WessalStoreBrowser: React.FC<WessalStoreBrowserProps> = ({
     });
     setInventory(nextInv);
     emitLoadout(nextInv);
-    onToast(`تم شراء وتفعيل ${cleanDisplayName(item.name)} لمدة ${pricing.durationLabelAr}`);
+    onToast(`تم شراء وتفعيل ${cleanDisplayName(item.name)} وحفظه في الحقيبة لمدة ${pricing.durationLabelAr}`);
   };
 
   const handleEquip = (item: WessalStorageItem) => {

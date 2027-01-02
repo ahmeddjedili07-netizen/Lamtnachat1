@@ -162,6 +162,9 @@
           "type": "string",
           "enum": ["svga", "video", "image"]
         },
+        "equippedWaveExpiresAt": {
+          "type": "number"
+        },
         "equippedEntryUrl": {
           "type": "string",
           "maxLength": 1000
@@ -169,6 +172,9 @@
         "equippedEntryKind": {
           "type": "string",
           "enum": ["svga", "video", "image"]
+        },
+        "equippedEntryExpiresAt": {
+          "type": "number"
         },
         "equippedBubbleUrl": {
           "type": "string",
@@ -178,6 +184,9 @@
           "type": "string",
           "enum": ["svga", "video", "image"]
         },
+        "equippedBubbleExpiresAt": {
+          "type": "number"
+        },
         "equippedBannerUrl": {
           "type": "string",
           "maxLength": 1000
@@ -185,6 +194,9 @@
         "equippedBannerKind": {
           "type": "string",
           "enum": ["svga", "video", "image"]
+        },
+        "equippedBannerExpiresAt": {
+          "type": "number"
         },
         "ownedFramesCount": {
           "type": "number"
@@ -766,9 +778,22 @@
         "diamondsAwarded": { "type": "number" },
         "sourceType": { "type": "string", "enum": ["gift", "lucky_gift"] },
         "drawId": { "type": "string", "maxLength": 128 },
+        "claimed": { "type": "boolean" },
+        "claimedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["creditId", "senderUid", "recipientUid", "roomId", "giftId", "giftName", "unitPrice", "quantity", "diamondsAwarded", "sourceType", "createdAt"]
+    },
+    "UserStoreInventory": {
+      "title": "UserStoreInventory",
+      "description": "Cloud-synced store inventory and equipped loadout per user.",
+      "type": "object",
+      "properties": {
+        "items": { "type": "object" },
+        "equipped": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["items", "equipped", "updatedAt"]
     },
     "DiamondExchange": {
       "title": "DiamondExchange",
@@ -1171,6 +1196,10 @@
     "/users/{userId}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/SystemNotification" },
       "description": "Per-user system inbox notifications (follow alerts with follower name and photo)."
+    },
+    "/users/{userId}/storeInventory/{docId}": {
+      "schema": { "$ref": "#/entities/UserStoreInventory" },
+      "description": "Cloud-synced store inventory and equipped items surviving device changes and reinstalls."
     },
     "/publicProfiles/{userId}/visitors/{visitId}": {
       "schema": { "$ref": "#/entities/ProfileVisit" },

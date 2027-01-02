@@ -14,6 +14,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: android-apk-build
+  cancel-in-progress: false
+
 jobs:
   build-standalone-apk:
     runs-on: ubuntu-latest
@@ -38,27 +42,23 @@ jobs:
       - name: Install project dependencies
         run: npm install --legacy-peer-deps
 
-      - name: Resolve optional backend API URL
+      - name: Resolve backend API URL (defaults to InterServer token server)
         env:
           INPUT_API_URL: ${{ github.event.inputs.api_base_url }}
           VAR_API_URL: ${{ vars.API_BASE_URL }}
         run: |
-          RAW_API="$(echo "${INPUT_API_URL:-${VAR_API_URL:-}}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
-          if [ -n "$RAW_API" ]; then
-            case "$RAW_API" in
-              https://*)
-                echo "Using backend API URL: $RAW_API"
-                echo "VITE_API_BASE_URL=$RAW_API" >> "$GITHUB_ENV"
-                ;;
-              *)
-                echo "::warning::Ignoring non-HTTPS api_base_url: $RAW_API"
-                echo "VITE_API_BASE_URL=" >> "$GITHUB_ENV"
-                ;;
-            esac
-          else
-            echo "Building standalone APK with no external API base URL."
-            echo "VITE_API_BASE_URL=" >> "$GITHUB_ENV"
-          fi
+          DEFAULT_API="https://135-126-204-236.sslip.io"
+          RAW_API="$(echo "${INPUT_API_URL:-${VAR_API_URL:-$DEFAULT_API}}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')"
+          case "$RAW_API" in
+            https://*)
+              echo "Using backend API URL: $RAW_API"
+              echo "VITE_API_BASE_URL=$RAW_API" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "::warning::Ignoring non-HTTPS api_base_url ($RAW_API), falling back to $DEFAULT_API"
+              echo "VITE_API_BASE_URL=$DEFAULT_API" >> "$GITHUB_ENV"
+              ;;
+          esac
 
       - name: Build production app bundle (UI, JS, CSS, assets embedded inside APK)
         run: npm run build
@@ -334,22 +334,49 @@ jobs:
 
       - name: Build Standalone Android APK
         working-directory: android
+        env:
+          ANDROID_USER_HOME: ${{ runner.temp }}/.android-signing
         run: |
           SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "Using Android SDK at: $SDK_DIR"
           echo "sdk.dir=$SDK_DIR" > local.properties
           export ANDROID_HOME="$SDK_DIR"
           export ANDROID_SDK_ROOT="$SDK_DIR"
+          mkdir -p "$ANDROID_USER_HOME"
+          if [ -f "$HOME/.android/debug.keystore" ]; then
+            cp -f "$HOME/.android/debug.keystore" "$ANDROID_USER_HOME/debug.keystore"
+          fi
           if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
-      - name: Rename APK to Lamtnachat.apk and report size
+      - name: Rename APK to Lamtnachat.apk and report size & actual signing SHA-1
         run: |
           cp android/app/build/outputs/apk/debug/app-debug.apk Lamtnachat.apk
           ls -lh Lamtnachat.apk
+          ACTUAL_SHA1="$(keytool -printcert -jarfile Lamtnachat.apk 2>/dev/null | grep -E '^\s*SHA1:' | awk '{print $2}' | head -n 1 || true)"
+          if [ -z "$ACTUAL_SHA1" ]; then
+            ACTUAL_SHA1="$(python3 - <<'PY'
+          import zipfile, subprocess, tempfile
+          with zipfile.ZipFile('Lamtnachat.apk') as z:
+              rsa = [n for n in z.namelist() if n.startswith('META-INF/') and (n.endswith('.RSA') or n.endswith('.DSA') or n.endswith('.EC'))]
+              if rsa:
+                  with tempfile.NamedTemporaryFile(suffix='.der') as tf:
+                      tf.write(z.read(rsa[0]))
+                      tf.flush()
+                      certs = subprocess.check_output(['openssl', 'pkcs7', '-inform', 'DER', '-in', tf.name, '-print_certs'], text=True)
+                      fp = subprocess.check_output(['openssl', 'x509', '-noout', '-fingerprint', '-sha1'], input=certs, text=True)
+                      print(fp.split('=', 1)[-1].strip())
+          PY
+          )"
+          fi
+          echo "ACTUAL_APK_SHA1=$ACTUAL_SHA1"
+          {
+            echo "### Actual Signed APK Certificate"
+            echo "- Verified \`Lamtnachat.apk\` SHA-1: \`$ACTUAL_SHA1\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4

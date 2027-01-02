@@ -1,9 +1,10 @@
 /**
  * Central API endpoint resolver so the exact same codebase works seamlessly:
  * - On the web (same-origin `/api/...`)
+ * - On GitHub Pages (`https://ahmeddjedili07-netizen.github.io/Lamtnachat1/`)
  * - Inside a standalone Android APK bundled with Capacitor (`VITE_API_BASE_URL` + `/api/...`)
  */
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+export const DEFAULT_PROD_API_BASE_URL = 'https://135-126-204-236.sslip.io';
 
 export function isStandaloneNativeApp(): boolean {
   if (typeof window === 'undefined') return false;
@@ -13,6 +14,20 @@ export function isStandaloneNativeApp(): boolean {
   if (win.Capacitor?.isNativePlatform?.()) return true;
   return window.location.protocol === 'capacitor:';
 }
+
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  if (typeof window !== 'undefined') {
+    const host = (window.location.hostname || '').toLowerCase();
+    if (isStandaloneNativeApp() || host.endsWith('github.io')) {
+      return DEFAULT_PROD_API_BASE_URL;
+    }
+  }
+  return '';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export function apiUrl(path: string): string {
   if (!path.startsWith('/')) return path;

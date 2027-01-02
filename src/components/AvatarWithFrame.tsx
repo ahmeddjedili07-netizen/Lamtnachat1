@@ -38,9 +38,11 @@ export const AvatarCircle: React.FC<AvatarProps> = ({
 }) => {
   const resolvedSrc = useResolvedMediaUrl(src);
   const [failed, setFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     setFailed(false);
+    setRetryCount(0);
   }, [resolvedSrc]);
 
   const innerAvatar = (
@@ -51,10 +53,17 @@ export const AvatarCircle: React.FC<AvatarProps> = ({
     >
       {resolvedSrc && !failed ? (
         <img
+          key={`${resolvedSrc}_${retryCount}`}
           src={resolvedSrc}
           alt={alt}
           referrerPolicy="no-referrer"
-          onError={() => setFailed(true)}
+          onError={() => {
+            if (retryCount < 1 && !resolvedSrc.startsWith('blob:')) {
+              window.setTimeout(() => setRetryCount((c) => c + 1), 600);
+            } else {
+              setFailed(true);
+            }
+          }}
           className="w-full h-full object-cover object-top"
         />
       ) : (

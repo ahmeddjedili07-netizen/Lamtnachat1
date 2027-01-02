@@ -711,7 +711,7 @@ export const BottomNavRoyalIcon: React.FC<{ kind: 'messages' | 'discovery' | 'le
 
   if (kind === 'messages') {
     return (
-      <svg viewBox="0 0 48 48" className={`w-10 h-10 transition-transform duration-200 ${glow}`}>
+      <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" className={`w-10 h-10 block shrink-0 transition-transform duration-200 ${glow}`}>
         <defs>
           <linearGradient id="bnMsgShell" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#6D28D9" />
@@ -746,7 +746,7 @@ export const BottomNavRoyalIcon: React.FC<{ kind: 'messages' | 'discovery' | 'le
 
   if (kind === 'discovery') {
     return (
-      <svg viewBox="0 0 48 48" className={`w-10 h-10 transition-transform duration-200 ${glow}`}>
+      <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" className={`w-10 h-10 block shrink-0 transition-transform duration-200 ${glow}`}>
         <defs>
           <linearGradient id="bnHallGold" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#FFFBEB" />
@@ -780,7 +780,7 @@ export const BottomNavRoyalIcon: React.FC<{ kind: 'messages' | 'discovery' | 'le
 
   if (kind === 'leaderboard') {
     return (
-      <svg viewBox="0 0 48 48" className={`w-10 h-10 transition-transform duration-200 ${glow}`}>
+      <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" className={`w-10 h-10 block shrink-0 transition-transform duration-200 ${glow}`}>
         <defs>
           <linearGradient id="bnCupGold" x1="0" y1="0" x2="1" y2="1">
             <stop offset="0%" stopColor="#FFFBEB" />
@@ -809,7 +809,7 @@ export const BottomNavRoyalIcon: React.FC<{ kind: 'messages' | 'discovery' | 'le
   }
 
   return (
-    <svg viewBox="0 0 48 48" className={`w-10 h-10 transition-transform duration-200 ${glow}`}>
+    <svg viewBox="0 0 48 48" width="40" height="40" aria-hidden="true" className={`w-10 h-10 block shrink-0 transition-transform duration-200 ${glow}`}>
       <defs>
         <linearGradient id="bnPrGold" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0%" stopColor="#FFFBEB" />

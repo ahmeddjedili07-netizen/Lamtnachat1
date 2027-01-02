@@ -8,6 +8,7 @@ import {
   type RemoteTrack,
   type RemoteTrackPublication,
 } from 'livekit-client';
+import { onAuthStateChanged } from 'firebase/auth';
 import { apiUrl } from './apiConfig';
 import { auth } from './firebase';
 
@@ -26,9 +27,28 @@ interface LiveKitTokenResponse {
   ok?: boolean;
   token?: string;
   wsUrl?: string;
+  url?: string;
   roomName?: string;
   code?: string;
   error?: string;
+}
+
+const DEFAULT_SECURE_LIVEKIT_WS_URL = 'wss://135-126-204-236.sslip.io';
+
+function normalizeLiveKitWsUrl(rawUrl?: string): string {
+  const candidate = (rawUrl || '').trim();
+  const isHttpsPage =
+    typeof window !== 'undefined' && window.location.protocol === 'https:';
+  if (!candidate) {
+    return isHttpsPage ? DEFAULT_SECURE_LIVEKIT_WS_URL : '';
+  }
+  if (isHttpsPage && candidate.startsWith('ws://')) {
+    if (candidate.includes('135.126.204.236')) {
+      return DEFAULT_SECURE_LIVEKIT_WS_URL;
+    }
+    return candidate.replace(/^ws:\/\//i, 'wss://');
+  }
+  return candidate;
 }
 
 let sharedAudioContext: AudioContext | null = null;
@@ -80,6 +100,14 @@ export function useLiveKitVoiceRoom({
   const [voiceStatus, setVoiceStatus] = useState<LiveKitVoiceStatus>('idle');
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+  const [authUid, setAuthUid] = useState<string>(() => auth.currentUser?.uid ?? '');
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setAuthUid(user?.uid ?? '');
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     notifyRef.current = onNotify;
@@ -211,6 +239,7 @@ export function useLiveKitVoiceRoom({
 
   // Connect to LiveKit whenever entering an active voice room
   useEffect(() => {
+    configWarningShownRef.current = false;
     if (!enabled || !roomId || roomId === '__default__') {
       void disconnectVoice();
       return;
@@ -238,6 +267,9 @@ export function useLiveKitVoiceRoom({
       }
 
       let payload: LiveKitTokenResponse;
+      let resolvedWsUrl = '';
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
       try {
         const resp = await fetch(apiUrl('/api/livekit/token'), {
           method: 'POST',
@@ -249,25 +281,44 @@ export function useLiveKitVoiceRoom({
             roomId,
             participantName: displayNameRef.current,
           }),
+          signal: controller.signal,
         });
-        payload = (await resp.json()) as LiveKitTokenResponse;
-        if (!resp.ok || !payload.ok || !payload.token || !payload.wsUrl) {
+        const text = await resp.text();
+        try {
+          payload = (text ? JSON.parse(text) : {}) as LiveKitTokenResponse;
+        } catch {
+          payload = { ok: false, error: `استجابة غير صالحة من خادم الصوت (${resp.status})` };
+        }
+        resolvedWsUrl = normalizeLiveKitWsUrl(payload.wsUrl || payload.url);
+        if (!resp.ok || payload.ok === false || !payload.token || !resolvedWsUrl) {
           if (!cancelled) {
             setVoiceStatus('error');
-            if (payload.code === 'LIVEKIT_NOT_CONFIGURED') {
-              if (!configWarningShownRef.current) {
-                configWarningShownRef.current = true;
-                notifyRef.current?.(
-                  payload.error || 'يرجى إعداد بيانات LiveKit في إعدادات الأسرار (Secrets)',
-                );
-              }
+            if (!configWarningShownRef.current) {
+              configWarningShownRef.current = true;
+              notifyRef.current?.(
+                payload.error ||
+                  `تعذر الاتصال بخادم التوكين الصوتي (${resp.status}) — تأكد من تشغيل سيرفر الصوت`,
+              );
             }
           }
           return;
         }
-      } catch {
-        if (!cancelled) setVoiceStatus('error');
+      } catch (fetchErr) {
+        if (!cancelled) {
+          setVoiceStatus('error');
+          if (!configWarningShownRef.current) {
+            configWarningShownRef.current = true;
+            const aborted = fetchErr instanceof Error && fetchErr.name === 'AbortError';
+            notifyRef.current?.(
+              aborted
+                ? 'انتهت مهلة الاتصال بخادم الصوت المباشر'
+                : 'تعذر الوصول إلى خادم الصوت المباشر (https://135-126-204-236.sslip.io)',
+            );
+          }
+        }
         return;
+      } finally {
+        window.clearTimeout(timeoutId);
       }
 
       if (cancelled) return;
@@ -343,7 +394,7 @@ export function useLiveKitVoiceRoom({
       });
 
       try {
-        await room.connect(payload.wsUrl, payload.token, {
+        await room.connect(resolvedWsUrl, payload.token, {
           autoSubscribe: true,
           rtcConfig: {
             iceServers: [
@@ -408,7 +459,7 @@ export function useLiveKitVoiceRoom({
       setActiveSpeakerIds(new Set());
       setAudioPlaybackBlocked(false);
     };
-  }, [enabled, roomId, attachRemoteAudioTrack, detachRemoteAudioTrack, disconnectVoice, resumeAllAttachedAudio]);
+  }, [enabled, roomId, authUid, attachRemoteAudioTrack, detachRemoteAudioTrack, disconnectVoice, resumeAllAttachedAudio]);
 
   // Silently unlock audio playback on any touch/tap/click while in a voice room (no nagging prompt)
   useEffect(() => {

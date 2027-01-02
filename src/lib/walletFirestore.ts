@@ -900,12 +900,8 @@ export async function spendCoinsForGiftInFirestore(params: {
         throw new Error('WALLET_NOT_FOUND');
       }
 
-      // Read all distinct non-self recipient wallet snapshots before any writes
       const otherRecipientUids =
         perRecipientDiamonds > 0 ? uniqueRecipientUids.filter((rUid) => rUid !== params.uid) : [];
-      const recipientSnaps = await Promise.all(
-        otherRecipientUids.map((rUid) => tx.get(doc(db, 'users', rUid))),
-      );
 
       const senderData = senderSnap.data() ?? {};
       const currentCoins = Math.max(0, Math.floor(Number(senderData.coins ?? 0)));
@@ -983,6 +979,7 @@ export async function spendCoinsForGiftInFirestore(params: {
           quantity: safeQty,
           diamondsAwarded: perRecipientDiamonds,
           sourceType: 'gift',
+          claimed: true,
           createdAt: serverTimestamp(),
         });
       }
@@ -998,13 +995,11 @@ export async function spendCoinsForGiftInFirestore(params: {
         createdAt: serverTimestamp(),
       });
 
-      // Credit every other real recipient on the mic 1:1 in diamonds (1 coin = 1 diamond)
+      // Write immutable unclaimed diamond receipts for every other real recipient (zero private doc read/write!)
+      // Each recipient's client auto-claims these atomically into their own /users/{uid}.diamonds.
       otherRecipientUids.forEach((rUid, idx) => {
-        const rSnap = recipientSnaps[idx];
-        if (!rSnap || !rSnap.exists()) return;
         const creditId = `dmc-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`;
-        const prevDiamonds = Math.max(0, Math.floor(Number(rSnap.data()?.diamonds ?? 0)));
-        const rName = recipientNameMap.get(rUid) || String(rSnap.data()?.displayName || '');
+        const rName = recipientNameMap.get(rUid) || '';
         tx.set(doc(db, 'giftDiamondCredits', creditId), {
           creditId,
           senderUid: params.uid,
@@ -1018,12 +1013,8 @@ export async function spendCoinsForGiftInFirestore(params: {
           quantity: safeQty,
           diamondsAwarded: perRecipientDiamonds,
           sourceType: 'gift',
+          claimed: false,
           createdAt: serverTimestamp(),
-        });
-        tx.update(doc(db, 'users', rUid), {
-          diamonds: prevDiamonds + perRecipientDiamonds,
-          lastDiamondCreditId: creditId,
-          updatedAt: serverTimestamp(),
         });
       });
 

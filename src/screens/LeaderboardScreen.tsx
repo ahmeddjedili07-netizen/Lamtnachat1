@@ -156,7 +156,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
       const entries: RankedSingleEntry[] = [];
       for (const [roomId, score] of roomScores.entries()) {
         const room = roomMap.get(roomId);
-        const hostProfile = profileMap.get(roomId);
+        const hostProfile = profileMap.get(room?.hostId || roomId) ?? profileMap.get(roomId);
         entries.push({
           id: roomId,
           rank: 0,
@@ -200,6 +200,11 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
       .map(([uid, info], idx) => {
         const p = profileMap.get(uid);
         const isMe = uid === currentProfile.id;
+        const frameExpired =
+          typeof p?.equippedFrameExpiresAt === 'number' &&
+          p.equippedFrameExpiresAt > 0 &&
+          p.equippedFrameExpiresAt <= nowMs;
+        const activeFrameUrl = !frameExpired && p?.equippedFrameUrl ? p.equippedFrameUrl : undefined;
         return {
           id: uid,
           uid,
@@ -207,8 +212,8 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
           name: p?.displayName || (isMe ? currentProfile.name : info.fallbackName || 'مستخدم'),
           accountId: p?.accountId || (isMe ? currentProfile.accountId : undefined),
           avatar: resolveEffectivePublicPhotoUrl(p, nowMs) || (isMe ? currentProfile.avatar : undefined),
-          frameUrl: p?.equippedFrameUrl || (isMe ? currentProfile.frameUrl : undefined),
-          frameKind: p?.equippedFrameKind || (isMe ? currentProfile.frameKind : undefined),
+          frameUrl: activeFrameUrl || (isMe ? currentProfile.frameUrl : undefined),
+          frameKind: activeFrameUrl ? p?.equippedFrameKind : (isMe ? currentProfile.frameKind : undefined),
           country: (p?.country || (isMe ? currentProfile.country : 'DZ')) as CountryCode,
           vipTier: p?.vipTier ?? (isMe ? currentProfile.vipTier : 0),
           wealthLevel: p?.wealthLevel ?? (isMe ? currentProfile.wealthLevel : 1),

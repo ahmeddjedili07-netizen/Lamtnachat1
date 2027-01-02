@@ -149,8 +149,16 @@ export interface SocialUser {
   frameExpiresAt?: number;
   waveUrl?: string;
   waveKind?: 'svga' | 'video' | 'image';
+  waveExpiresAt?: number;
   entryUrl?: string;
   entryKind?: 'svga' | 'video' | 'image';
+  entryExpiresAt?: number;
+  bubbleUrl?: string;
+  bubbleKind?: 'svga' | 'video' | 'image';
+  bubbleExpiresAt?: number;
+  bannerUrl?: string;
+  bannerKind?: 'svga' | 'video' | 'image';
+  bannerExpiresAt?: number;
   ownedFramesCount?: number;
   ownedVehiclesCount?: number;
   currentRoomId?: string;

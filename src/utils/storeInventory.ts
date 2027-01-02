@@ -1,3 +1,5 @@
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, type Unsubscribe } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import type { WessalAssetKind } from '../services/wessalStorage';
 
 export type StoreCategoryId =
@@ -74,10 +76,66 @@ export interface UserStoreInventory {
 }
 
 const MS_PER_DAY = 86_400_000;
+export const BAG_CACHE_TTL_MS = 7 * MS_PER_DAY;
 const STORAGE_PREFIX = 'lamtna_store_inventory_v2_';
+const CACHE_TS_PREFIX = 'lamtna_store_cache_ts_v2_';
+const INVENTORY_SLOTS: EquipSlot[] = ['frame', 'entry', 'wave', 'bubble', 'banner', 'profileCard'];
 
 function getStorageKey(uid: string): string {
   return `${STORAGE_PREFIX}${uid || 'guest'}`;
+}
+
+function getCacheTimestampKey(uid: string): string {
+  return `${CACHE_TS_PREFIX}${uid || 'guest'}`;
+}
+
+export function isStoreInventoryCacheFresh(uid: string, now = Date.now()): boolean {
+  try {
+    const raw = window.localStorage.getItem(getCacheTimestampKey(uid));
+    if (!raw) return false;
+    const ts = Number(raw);
+    return Number.isFinite(ts) && ts > 0 && now - ts < BAG_CACHE_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
+function isRealUid(uid?: string): uid is string {
+  return Boolean(uid && uid !== 'guest' && /^[a-zA-Z0-9_-]{4,128}$/.test(uid));
+}
+
+function makeSafeFirestoreKey(fullPath: string, idx: number): string {
+  const cleaned = fullPath.replace(/[^a-zA-Z0-9_-]/g, '_');
+  if (cleaned.length <= 120) return `k_${cleaned}`;
+  // Deterministic compact hash fallback for very long paths
+  let h = 2166136261;
+  for (let i = 0; i < fullPath.length; i++) {
+    h ^= fullPath.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `k_${idx}_${(h >>> 0).toString(36)}_${cleaned.slice(-48)}`;
+}
+
+function sanitizeAssetForFirestore(asset: OwnedStoreAsset): Record<string, unknown> {
+  const clean: Record<string, unknown> = {
+    fullPath: String(asset.fullPath || ''),
+    name: String(asset.name || ''),
+    url: String(asset.url || ''),
+    kind: asset.kind || 'image',
+    sectionId: asset.sectionId || 'frames',
+    sectionLabel: String(asset.sectionLabel || ''),
+    priceCoins: Number.isFinite(asset.priceCoins) ? Math.max(0, Math.floor(asset.priceCoins)) : 0,
+    durationDays: Number.isFinite(asset.durationDays) ? Math.max(0, Math.floor(asset.durationDays)) : 0,
+    purchasedAt: Number.isFinite(asset.purchasedAt) ? Math.max(0, Math.floor(asset.purchasedAt)) : Date.now(),
+    expiresAt: Number.isFinite(asset.expiresAt) ? Math.max(0, Math.floor(asset.expiresAt)) : 0,
+  };
+  if (asset.permanent === true) clean.permanent = true;
+  if (asset.source) clean.source = asset.source;
+  if (typeof asset.vipLevel === 'number' && Number.isFinite(asset.vipLevel)) {
+    clean.vipLevel = Math.max(0, Math.floor(asset.vipLevel));
+  }
+  if (asset.bagSlot) clean.bagSlot = asset.bagSlot;
+  return clean;
 }
 
 export function isOwnedAssetActive(
@@ -95,6 +153,158 @@ export function sectionIdToEquipSlot(sectionId: StoreCategoryId): EquipSlot | nu
   if (sectionId === 'waves') return 'wave';
   if (sectionId === 'banners') return 'banner';
   return null;
+}
+
+export function mergeUserStoreInventories(
+  localInv: UserStoreInventory,
+  cloudInv: UserStoreInventory,
+  now = Date.now(),
+): UserStoreInventory {
+  const mergedItems: Record<string, OwnedStoreAsset> = {};
+
+  const insertIfBetter = (item: OwnedStoreAsset | undefined | null) => {
+    if (!item || !item.fullPath || !isOwnedAssetActive(item, now)) return;
+    const prev = mergedItems[item.fullPath];
+    if (!prev) {
+      mergedItems[item.fullPath] = item;
+      return;
+    }
+    if (item.permanent && !prev.permanent) {
+      mergedItems[item.fullPath] = item;
+      return;
+    }
+    if (prev.permanent && !item.permanent) {
+      return;
+    }
+    if ((item.expiresAt || 0) >= (prev.expiresAt || 0)) {
+      mergedItems[item.fullPath] = item;
+    }
+  };
+
+  Object.values(cloudInv.items || {}).forEach(insertIfBetter);
+  Object.values(localInv.items || {}).forEach(insertIfBetter);
+
+  const equipped: UserStoreInventory['equipped'] = {};
+  for (const slot of INVENTORY_SLOTS) {
+    // Prefer cloud equipped if explicitly set & active, otherwise keep local active choice
+    const cloudKey = cloudInv.equipped?.[slot];
+    const localKey = localInv.equipped?.[slot];
+    if (cloudKey && mergedItems[cloudKey]) {
+      equipped[slot] = cloudKey;
+    } else if (cloudKey === null && !localKey) {
+      equipped[slot] = null;
+    } else if (localKey && mergedItems[localKey]) {
+      equipped[slot] = localKey;
+    } else {
+      equipped[slot] = null;
+    }
+  }
+
+  return { items: mergedItems, equipped };
+}
+
+function decodeCloudInventoryDoc(raw: Record<string, unknown> | undefined, now = Date.now()): UserStoreInventory {
+  if (!raw) return { items: {}, equipped: {} };
+  const itemsMap: Record<string, OwnedStoreAsset> = {};
+  if (raw.items && typeof raw.items === 'object') {
+    for (const val of Object.values(raw.items as Record<string, unknown>)) {
+      if (!val || typeof val !== 'object') continue;
+      const asset = val as OwnedStoreAsset;
+      if (asset.fullPath && asset.url && isOwnedAssetActive(asset, now)) {
+        itemsMap[asset.fullPath] = asset;
+      }
+    }
+  }
+  const eqRaw = raw.equipped && typeof raw.equipped === 'object' ? (raw.equipped as Record<string, unknown>) : {};
+  const equipped: UserStoreInventory['equipped'] = {};
+  for (const slot of INVENTORY_SLOTS) {
+    const val = eqRaw[slot];
+    if (typeof val === 'string' && itemsMap[val]) {
+      equipped[slot] = val;
+    } else if (val === null) {
+      equipped[slot] = null;
+    }
+  }
+  return { items: itemsMap, equipped };
+}
+
+export async function saveUserStoreInventoryToCloud(
+  uid: string,
+  inv: UserStoreInventory,
+): Promise<void> {
+  if (!isRealUid(uid)) return;
+  try {
+    const now = Date.now();
+    const entries = Object.values(inv.items)
+      .filter((item) => item && item.fullPath && item.url && isOwnedAssetActive(item, now))
+      .slice(0, 300);
+    const itemsObj: Record<string, Record<string, unknown>> = {};
+    entries.forEach((item, idx) => {
+      itemsObj[makeSafeFirestoreKey(item.fullPath, idx)] = sanitizeAssetForFirestore(item);
+    });
+    const equippedObj: Record<string, string | null> = {};
+    for (const slot of INVENTORY_SLOTS) {
+      const k = inv.equipped?.[slot];
+      equippedObj[slot] = typeof k === 'string' && k.length > 0 && inv.items[k] ? k : null;
+    }
+    await setDoc(doc(db, 'users', uid, 'storeInventory', 'main'), {
+      items: itemsObj,
+      equipped: equippedObj,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('saveUserStoreInventoryToCloud skipped:', err);
+  }
+}
+
+export async function loadAndMergeUserStoreInventoryFromCloud(
+  uid: string,
+): Promise<UserStoreInventory> {
+  const localInv = loadUserStoreInventory(uid);
+  if (!isRealUid(uid)) return localInv;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'storeInventory', 'main'));
+    if (!snap.exists()) {
+      // Seed cloud doc once if local already had purchased items
+      if (Object.keys(localInv.items).length > 0) {
+        void saveUserStoreInventoryToCloud(uid, localInv);
+      }
+      return localInv;
+    }
+    const cloudInv = decodeCloudInventoryDoc(snap.data() as Record<string, unknown>);
+    const merged = mergeUserStoreInventories(localInv, cloudInv);
+    saveUserStoreInventory(uid, merged);
+    return merged;
+  } catch {
+    return localInv;
+  }
+}
+
+export function subscribeUserStoreInventoryCloud(
+  uid: string,
+  onInventory: (inv: UserStoreInventory) => void,
+): Unsubscribe {
+  if (!isRealUid(uid)) return () => {};
+  return onSnapshot(
+    doc(db, 'users', uid, 'storeInventory', 'main'),
+    (snap) => {
+      const localInv = loadUserStoreInventory(uid);
+      if (!snap.exists()) {
+        onInventory(localInv);
+        if (Object.keys(localInv.items).length > 0) {
+          void saveUserStoreInventoryToCloud(uid, localInv);
+        }
+        return;
+      }
+      const cloudInv = decodeCloudInventoryDoc(snap.data() as Record<string, unknown>);
+      const merged = mergeUserStoreInventories(localInv, cloudInv);
+      saveUserStoreInventory(uid, merged);
+      onInventory(merged);
+    },
+    (err) => {
+      console.warn('subscribeUserStoreInventoryCloud skipped:', err);
+    },
+  );
 }
 
 export function loadUserStoreInventory(uid: string): UserStoreInventory {
@@ -117,8 +327,7 @@ export function loadUserStoreInventory(uid: string): UserStoreInventory {
     }
 
     const eq = parsed.equipped && typeof parsed.equipped === 'object' ? { ...parsed.equipped } : {};
-    const slots: EquipSlot[] = ['frame', 'entry', 'wave', 'bubble', 'banner', 'profileCard'];
-    for (const slot of slots) {
+    for (const slot of INVENTORY_SLOTS) {
       const key = eq[slot];
       if (key && !activeItems[key]) {
         eq[slot] = null;
@@ -139,6 +348,7 @@ export function loadUserStoreInventory(uid: string): UserStoreInventory {
 export function saveUserStoreInventory(uid: string, inv: UserStoreInventory): void {
   try {
     window.localStorage.setItem(getStorageKey(uid), JSON.stringify(inv));
+    window.localStorage.setItem(getCacheTimestampKey(uid), String(Date.now()));
   } catch {
     // Ignore storage quota issues
   }
@@ -188,6 +398,7 @@ export function purchaseStoreAsset(params: {
     equipped: nextEquipped,
   };
   saveUserStoreInventory(params.uid, next);
+  void saveUserStoreInventoryToCloud(params.uid, next);
   return { inventory: next, asset };
 }
 
@@ -208,6 +419,7 @@ export function equipStoreAsset(
     },
   };
   saveUserStoreInventory(uid, next);
+  void saveUserStoreInventoryToCloud(uid, next);
   return next;
 }
 
@@ -232,6 +444,7 @@ export function equipAssetInSlot(
     },
   };
   saveUserStoreInventory(uid, next);
+  void saveUserStoreInventoryToCloud(uid, next);
   return next;
 }
 
@@ -248,6 +461,7 @@ export function unequipStoreSlot(uid: string, slot: EquipSlot): UserStoreInvento
     },
   };
   saveUserStoreInventory(uid, next);
+  void saveUserStoreInventoryToCloud(uid, next);
   return next;
 }
 

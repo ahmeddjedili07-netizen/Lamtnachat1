@@ -150,10 +150,12 @@ function mapFirebaseAuthError(err: unknown): { message: string; code: string } {
         return { code: 'auth/popup-closed-by-user', message: 'تم إلغاء اختيار حساب Google.' };
       }
       if (/DEVELOPER_ERROR|10:|CREDENTIAL_NOT_AVAILABLE|default_web_client_id|ApiException: 10|ApiException: 12500/i.test(rawMsg)) {
+        const detail = rawMsg.replace(/\s+/g, ' ').trim().slice(0, 140);
         return {
           code: 'native/google-config-required',
           message:
-            'لتشغيل قائمة إيميلات الهاتف داخل التطبيق، يلزم إضافة تطبيق Android بحزمة com.lamtnachat.app مع بصمة SHA-1 وملف google-services.json في لوحة Firebase لمشروع wisallive-ee1d3.',
+            'لتشغيل قائمة إيميلات الهاتف داخل التطبيق، يلزم إضافة تطبيق Android بحزمة com.lamtnachat.app مع بصمة SHA-1 المطابقة لملف APK الحالي في لوحة Firebase لمشروع wisallive-ee1d3.' +
+            (detail ? `\n(${detail})` : ''),
         };
       }
       return {

@@ -797,6 +797,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   const seenPendingReqIdsRef = useRef<Set<string>>(new Set());
   const handledMyReqStatusRef = useRef<string>('');
   const ejectedSelfRef = useRef<boolean>(false);
+  const seatBusyRef = useRef<boolean>(false);
+  const roomEnteredAtMsRef = useRef<number>(Date.now());
+  const initialMsgSnapshotDoneRef = useRef<boolean>(false);
+  const preExistingMsgIdsRef = useRef<Set<string>>(new Set());
 
   // Tick every 15s so disconnected viewers drop promptly & weekly mic support rolls over at Friday 00:00 AST
   useEffect(() => {
@@ -819,16 +823,40 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
     seenPendingReqIdsRef.current.clear();
     handledMyReqStatusRef.current = '';
     ejectedSelfRef.current = false;
+    roomEnteredAtMsRef.current = Date.now();
+    initialMsgSnapshotDoneRef.current = false;
+    preExistingMsgIdsRef.current.clear();
+    sentJoinForRoomRef.current = null;
     if (!isFirestoreRoom) {
       return;
     }
     const unsubRoom = subscribeRoomDoc(roomId, setLiveRoomDoc);
     const unsubMembers = subscribeRoomMembers(roomId, setRoomMembers);
     const unsubCredits = subscribeRoomGiftCredits(roomId, setRoomGiftCredits);
-    const unsubMessages = subscribeRoomMessages(roomId, setFirestoreMessages);
+    const baselineTimer = window.setTimeout(() => {
+      initialMsgSnapshotDoneRef.current = true;
+    }, 4_000);
+    const unsubMessages = subscribeRoomMessages(roomId, (incoming) => {
+      if (!initialMsgSnapshotDoneRef.current) {
+        const hasResolvedMsg = incoming.some((msg) => typeof msg.createdAt?.toMillis?.() === 'number');
+        if (hasResolvedMsg) {
+          for (const msg of incoming) {
+            const tsMs = msg.createdAt?.toMillis?.();
+            const isMyFreshJoin = msg.type === 'join' && msg.senderUid === profile.id;
+            if (!isMyFreshJoin && typeof tsMs === 'number') {
+              preExistingMsgIdsRef.current.add(msg.id);
+            }
+          }
+          initialMsgSnapshotDoneRef.current = true;
+          window.clearTimeout(baselineTimer);
+        }
+      }
+      setFirestoreMessages(incoming);
+    });
     const unsubMicReqs = subscribeRoomMicRequests(roomId, setMicRequests);
     const unsubBanned = subscribeRoomBannedUsers(roomId, setRoomBannedUsers);
     return () => {
+      window.clearTimeout(baselineTimer);
       unsubRoom();
       unsubMembers();
       unsubCredits();
@@ -856,7 +884,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
 
   // Announce join once per room session in synced Firestore chat so everyone sees who entered
   useEffect(() => {
-    if (!isFirestoreRoom || !profile.id || sentJoinForRoomRef.current === roomId) return;
+    if (!isFirestoreRoom || !profile.id || !profile.name?.trim() || sentJoinForRoomRef.current === roomId) return;
     sentJoinForRoomRef.current = roomId;
     void sendRoomMessageInFirestore({
       roomId,
@@ -1165,20 +1193,42 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
     }
   }, [isFirestoreRoom, profile.id, isHost, isOwnerEmail, roomBannedUsers, disconnectVoice, onToast, onExit]);
 
-  // Keep live Firestore mic seat in sync when user equips/unequips Frame or Voice Wave
+  // Keep live Firestore mic seat in sync when user equips/unequips Frame or Voice Wave (avoid overwriting with transient empty values)
+  const seatVisualSyncedRef = useRef<string>('');
   useEffect(() => {
     if (!isFirestoreRoom || mySeatNumber <= 0) return;
-    const fUrl = activeFrame?.url || '';
-    const fKind = toVisualKind(activeFrame?.kind);
-    const wUrl = activeWave?.url || '';
-    const wKind = toVisualKind(activeWave?.kind);
+    const currentSeat = effectiveSeats[mySeatNumber];
+    if (!currentSeat || currentSeat.uid !== profile.id) return;
+    const fUrl = activeFrame?.url || profile.frameUrl || '';
+    const fKind = toVisualKind(activeFrame?.kind) || profile.frameKind;
+    const wUrl = activeWave?.url || profile.waveUrl || '';
+    const wKind = toVisualKind(activeWave?.kind) || profile.waveKind;
+    // Skip redundant writes if the seat already has these exact URLs
+    if ((currentSeat.frameUrl || '') === fUrl && (currentSeat.waveUrl || '') === wUrl) return;
+    const sig = `${roomId}:${mySeatNumber}:${fUrl}:${wUrl}`;
+    if (seatVisualSyncedRef.current === sig) return;
+    seatVisualSyncedRef.current = sig;
     void updateRoomSeatStateInFirestore(roomId, mySeatNumber, {
       frameUrl: fUrl,
       ...(fKind ? { frameKind: fKind } : {}),
       waveUrl: wUrl,
       ...(wKind ? { waveKind: wKind } : {}),
     });
-  }, [isFirestoreRoom, roomId, mySeatNumber, activeFrame?.url, activeFrame?.kind, activeWave?.url, activeWave?.kind]);
+  }, [
+    isFirestoreRoom,
+    roomId,
+    mySeatNumber,
+    profile.id,
+    profile.frameUrl,
+    profile.frameKind,
+    profile.waveUrl,
+    profile.waveKind,
+    activeFrame?.url,
+    activeFrame?.kind,
+    activeWave?.url,
+    activeWave?.kind,
+    effectiveSeats,
+  ]);
 
   const selectedRecipientsList: LuckyRecipientSnapshot[] = occupiedMicRecipients.filter((r) =>
     selectedRecipientSeats.includes(r.seatNum),
@@ -1213,33 +1263,43 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
     }
   };
 
-  // Merge real-time Firestore room chat with local gift/welcome messages so all devices see text live!
+  // Merge real-time Firestore room chat strictly starting from the moment this user entered the room
+  // (new entrants do NOT see old chat history; only new chat, gifts, and join/leave notices after entry).
   const mergedMessages: RoomChatMessage[] = useMemo(() => {
     if (!isFirestoreRoom) return messages;
-    const synced: RoomChatMessage[] = firestoreMessages.map((m) => {
-      const matched = users.find((u) => u.id === m.senderUid);
-      const isMe = m.senderUid === profile.id;
-      return {
-        id: m.id,
-        sender: isMe ? profile.name : matched?.name || m.senderName,
-        senderUid: m.senderUid,
-        senderAvatar: isMe ? profile.avatar : matched?.avatarSrc || m.senderAvatar || '',
-        senderFrameUrl: isMe
-          ? activeFrame?.url || profile.frameUrl
-          : matched?.frameUrl,
-        senderFrameKind: isMe
-          ? toVisualKind(activeFrame?.kind) || profile.frameKind
-          : matched?.frameKind,
-        bubbleUrl: isMe ? activeBubble?.url || profile.bubbleUrl : undefined,
-        kind: m.type,
-        text: m.text,
-        vipTier: isMe ? profile.vipTier : matched?.vipTier ?? m.senderVipTier,
-        wealthLevel: isMe ? profile.wealthLevel : matched?.wealthLevel,
-        createdAtMs: m.createdAt?.toMillis?.() ?? Date.now(),
-      };
-    });
+    const synced: RoomChatMessage[] = firestoreMessages
+      .filter((m) => !preExistingMsgIdsRef.current.has(m.id))
+      .map((m) => {
+        const matched = users.find((u) => u.id === m.senderUid);
+        const isMe = m.senderUid === profile.id;
+        return {
+          id: m.id,
+          sender: isMe ? profile.name : matched?.name || m.senderName,
+          senderUid: m.senderUid,
+          senderAvatar: isMe ? profile.avatar : matched?.avatarSrc || m.senderAvatar || '',
+          senderFrameUrl: isMe
+            ? activeFrame?.url || profile.frameUrl
+            : matched?.frameUrl,
+          senderFrameKind: isMe
+            ? toVisualKind(activeFrame?.kind) || profile.frameKind
+            : matched?.frameKind,
+          bubbleUrl: isMe ? activeBubble?.url || profile.bubbleUrl : matched?.bubbleUrl,
+          kind: m.type,
+          text: m.text,
+          vipTier: isMe ? profile.vipTier : matched?.vipTier ?? m.senderVipTier,
+          wealthLevel: isMe ? profile.wealthLevel : matched?.wealthLevel,
+          createdAtMs: m.createdAt?.toMillis?.() ?? Date.now(),
+        };
+      });
     const welcome = messages.filter((m) => m.id === 'rc-welcome');
-    const localGifts = messages.filter((m) => m.kind === 'gift');
+    const syncedGiftSigs = new Set(
+      synced
+        .filter((s) => s.kind === 'gift')
+        .map((s) => `${s.senderUid}|${s.text}`),
+    );
+    const localGifts = messages.filter(
+      (m) => m.kind === 'gift' && !syncedGiftSigs.has(`${m.senderUid || ''}|${m.text}`),
+    );
     const combined = [...synced, ...localGifts].sort(
       (a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0),
     );
@@ -1381,29 +1441,35 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
     const myWaveKind = toVisualKind(activeWave?.kind) || profile.waveKind;
 
     if (isFirestoreRoom && profile.id) {
-      const res = await takeRoomSeatInFirestore(roomId, {
-        seatNum: seat,
-        previousSeatNum:
-          mySeatNumber > 0 && liveSeats[mySeatNumber]?.uid === profile.id
-            ? mySeatNumber
-            : undefined,
-        uid: profile.id,
-        accountId: profile.accountId,
-        name: profile.name,
-        avatar: profile.avatar,
-        muted: myMuted,
-        frameUrl: myFrameUrl,
-        frameKind: myFrameKind,
-        waveUrl: myWaveUrl,
-        waveKind: myWaveKind,
-        roomMeta: {
-          title: roomState.roomName,
-          country: profile.country,
-        },
-      });
-      if (!res.ok) {
-        onToast(res.message || 'تعذر الجلوس على الميكروفون — تحقق من الاتصال وصلاحيات الغرفة');
-        return;
+      if (seatBusyRef.current) return;
+      seatBusyRef.current = true;
+      try {
+        const res = await takeRoomSeatInFirestore(roomId, {
+          seatNum: seat,
+          previousSeatNum:
+            mySeatNumber > 0 && effectiveSeats[mySeatNumber]?.uid === profile.id
+              ? mySeatNumber
+              : undefined,
+          uid: profile.id,
+          accountId: profile.accountId,
+          name: profile.name,
+          avatar: profile.avatar,
+          muted: myMuted,
+          frameUrl: myFrameUrl,
+          frameKind: myFrameKind,
+          waveUrl: myWaveUrl,
+          waveKind: myWaveKind,
+          roomMeta: {
+            title: roomState.roomName,
+            country: profile.country,
+          },
+        });
+        if (!res.ok) {
+          onToast(res.message || 'تعذر الجلوس على الميكروفون — تحقق من الاتصال وصلاحيات الغرفة');
+          return;
+        }
+      } finally {
+        seatBusyRef.current = false;
       }
     } else {
       const nextOcc = { ...roomState.seatOccupants };
@@ -1765,6 +1831,21 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
           }
 
           if (isFirestoreRoom && profile.id) {
+            if (draw.isWin || job.tapNumber === 1) {
+              void sendRoomMessageInFirestore({
+                roomId,
+                senderUid: profile.id,
+                senderAccountId: profile.accountId,
+                senderName: profile.name,
+                senderAvatar: profile.avatar,
+                senderVipTier: profile.vipTier,
+                senderRole: isHost ? 'host' : isModerator ? 'mod' : 'guest',
+                type: 'gift',
+                text: draw.isWin
+                  ? `فاز بمضاعف ×${draw.multiplier} من ${draw.giftName} (+${draw.prizeCoins.toLocaleString('en-US')} كونز)!`
+                  : `أرسل ${draw.giftName}${job.qty > 1 ? ` ×${job.qty}` : ''} إلى ${job.recipientLabel}`,
+              });
+            }
             void broadcastRoomGiftEvent(roomId, {
               senderUid: profile.id,
               senderName: profile.name,
@@ -1820,6 +1901,19 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
             job.gift.kind === 'image' ? job.gift.url : job.gift.previewUrl;
 
           if (isFirestoreRoom && profile.id) {
+            if (job.tapNumber === 1) {
+              void sendRoomMessageInFirestore({
+                roomId,
+                senderUid: profile.id,
+                senderAccountId: profile.accountId,
+                senderName: profile.name,
+                senderAvatar: profile.avatar,
+                senderVipTier: profile.vipTier,
+                senderRole: isHost ? 'host' : isModerator ? 'mod' : 'guest',
+                type: 'gift',
+                text: `أرسل ${job.gift.name}${job.qty > 1 ? ` ×${job.qty}` : ''} إلى ${job.recipientLabel}`,
+              });
+            }
             void broadcastRoomGiftEvent(roomId, {
               senderUid: profile.id,
               senderName: profile.name,

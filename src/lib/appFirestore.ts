@@ -48,12 +48,16 @@ export interface PublicProfileDoc {
   equippedFrameExpiresAt?: number;
   equippedWaveUrl?: string;
   equippedWaveKind?: 'svga' | 'video' | 'image';
+  equippedWaveExpiresAt?: number;
   equippedEntryUrl?: string;
   equippedEntryKind?: 'svga' | 'video' | 'image';
+  equippedEntryExpiresAt?: number;
   equippedBubbleUrl?: string;
   equippedBubbleKind?: 'svga' | 'video' | 'image';
+  equippedBubbleExpiresAt?: number;
   equippedBannerUrl?: string;
   equippedBannerKind?: 'svga' | 'video' | 'image';
+  equippedBannerExpiresAt?: number;
   ownedFramesCount?: number;
   ownedVehiclesCount?: number;
   country: CountryCode;
@@ -166,12 +170,14 @@ export function mapPublicProfileToSocialUser(
     'from-fuchsia-500 to-purple-900',
   ];
   const hueIdx = p.uid.charCodeAt(0) % hueOptions.length;
-  const frameExpired =
-    typeof p.equippedFrameExpiresAt === 'number' &&
-    p.equippedFrameExpiresAt > 0 &&
-    p.equippedFrameExpiresAt < Date.now();
-  const activeFrameUrl = !frameExpired && p.equippedFrameUrl ? p.equippedFrameUrl : undefined;
-  const effectiveAvatar = resolveEffectivePublicPhotoUrl(p);
+  const nowMs = Date.now();
+  const isExpired = (exp?: number) => typeof exp === 'number' && exp > 0 && exp <= nowMs;
+  const activeFrameUrl = !isExpired(p.equippedFrameExpiresAt) && p.equippedFrameUrl ? p.equippedFrameUrl : undefined;
+  const activeWaveUrl = !isExpired(p.equippedWaveExpiresAt) && p.equippedWaveUrl ? p.equippedWaveUrl : undefined;
+  const activeEntryUrl = !isExpired(p.equippedEntryExpiresAt) && p.equippedEntryUrl ? p.equippedEntryUrl : undefined;
+  const activeBubbleUrl = !isExpired(p.equippedBubbleExpiresAt) && p.equippedBubbleUrl ? p.equippedBubbleUrl : undefined;
+  const activeBannerUrl = !isExpired(p.equippedBannerExpiresAt) && p.equippedBannerUrl ? p.equippedBannerUrl : undefined;
+  const effectiveAvatar = resolveEffectivePublicPhotoUrl(p, nowMs);
   return {
     id: p.uid,
     accountId: p.accountId,
@@ -192,10 +198,18 @@ export function mapPublicProfileToSocialUser(
     frameKind: activeFrameUrl ? p.equippedFrameKind : undefined,
     frameName: activeFrameUrl ? p.equippedFrameName : undefined,
     frameExpiresAt: activeFrameUrl ? p.equippedFrameExpiresAt : undefined,
-    waveUrl: p.equippedWaveUrl,
-    waveKind: p.equippedWaveKind,
-    entryUrl: p.equippedEntryUrl,
-    entryKind: p.equippedEntryKind,
+    waveUrl: activeWaveUrl,
+    waveKind: activeWaveUrl ? p.equippedWaveKind : undefined,
+    waveExpiresAt: activeWaveUrl ? p.equippedWaveExpiresAt : undefined,
+    entryUrl: activeEntryUrl,
+    entryKind: activeEntryUrl ? p.equippedEntryKind : undefined,
+    entryExpiresAt: activeEntryUrl ? p.equippedEntryExpiresAt : undefined,
+    bubbleUrl: activeBubbleUrl,
+    bubbleKind: activeBubbleUrl ? p.equippedBubbleKind : undefined,
+    bubbleExpiresAt: activeBubbleUrl ? p.equippedBubbleExpiresAt : undefined,
+    bannerUrl: activeBannerUrl,
+    bannerKind: activeBannerUrl ? p.equippedBannerKind : undefined,
+    bannerExpiresAt: activeBannerUrl ? p.equippedBannerExpiresAt : undefined,
     ownedFramesCount: p.ownedFramesCount ?? 0,
     ownedVehiclesCount: p.ownedVehiclesCount ?? 0,
     currentRoomId: p.currentRoomId,
@@ -601,7 +615,14 @@ export async function heartbeatRoomSessionInFirestore(
 /** Removes the authenticated user from a room's live members & mic seats, updating listeners strictly to active count (0 hides room). */
 export async function leaveRoomSessionInFirestore(
   roomId: string,
-  uid: string
+  uid: string,
+  senderInfo?: {
+    name?: string;
+    avatar?: string;
+    accountId?: string;
+    vipTier?: number;
+    isHost?: boolean;
+  },
 ): Promise<number> {
   if (!roomId || roomId === '__default__' || !uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(roomId)) {
     return 0;
@@ -612,7 +633,7 @@ export async function leaveRoomSessionInFirestore(
     const [roomSnap, membersSnap, seatsSnap] = await Promise.all([
       getDoc(roomRef),
       getDocs(query(collection(db, 'rooms', roomId, 'members'), limit(200))),
-      getDocs(query(collection(db, 'rooms', roomId, 'seats'), where('uid', '==', uid), limit(5))),
+      getDocs(query(collection(db, 'rooms', roomId, 'seats'), where('uid', '==', uid), limit(30))),
     ]);
 
     const roomData = roomSnap.data() ?? {};
@@ -620,7 +641,8 @@ export async function leaveRoomSessionInFirestore(
     const mods = Array.isArray(roomData.moderators) ? (roomData.moderators as string[]) : [];
     const canCleanup = isHost || mods.includes(uid);
 
-    const hasMemberDoc = membersSnap.docs.some((d) => d.id === uid);
+    const myMemberDoc = membersSnap.docs.find((d) => d.id === uid);
+    const hasMemberDoc = Boolean(myMemberDoc);
     const otherDocs = membersSnap.docs.filter((d) => d.id !== uid);
     const staleOtherDocs = otherDocs.filter((d) => {
       const md = d.data() as { joinedAt?: Timestamp | null; updatedAt?: Timestamp | null };
@@ -651,6 +673,44 @@ export async function leaveRoomSessionInFirestore(
         listeners: safeRemainingForRule,
         updatedAt: serverTimestamp(),
       });
+    }
+    if (roomSnap.exists() && (hasMemberDoc || seatsSnap.docs.length > 0 || isHost)) {
+      const memberData = (myMemberDoc?.data() ?? {}) as {
+        name?: string;
+        avatar?: string;
+        accountId?: string;
+        vipTier?: number;
+      };
+      const displayName = (senderInfo?.name || memberData.name || 'مستخدم').trim().slice(0, 80) || 'مستخدم';
+      const leaveIsHost = Boolean(senderInfo?.isHost || isHost);
+      const leaveMsgId = `leave_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const leavePayload: Record<string, unknown> = {
+        id: leaveMsgId,
+        senderUid: uid,
+        senderName: displayName,
+        text: leaveIsHost ? `غادر مالك الغرفة ${displayName} الغرفة` : `غادر ${displayName} الغرفة`,
+        type: 'system',
+        senderRole: leaveIsHost ? 'host' : mods.includes(uid) ? 'mod' : 'guest',
+        createdAt: serverTimestamp(),
+      };
+      const acctId = senderInfo?.accountId || memberData.accountId;
+      if (acctId && /^[0-9]{6,8}$/.test(acctId)) {
+        leavePayload.senderAccountId = acctId;
+      }
+      const avatarCandidate = senderInfo?.avatar || memberData.avatar;
+      if (
+        avatarCandidate &&
+        !avatarCandidate.startsWith('data:') &&
+        avatarCandidate.length <= 1000
+      ) {
+        leavePayload.senderAvatar = avatarCandidate;
+      }
+      const vipCandidate =
+        typeof senderInfo?.vipTier === 'number' ? senderInfo.vipTier : memberData.vipTier;
+      if (typeof vipCandidate === 'number' && vipCandidate >= 0 && vipCandidate <= 10) {
+        leavePayload.senderVipTier = Math.floor(vipCandidate);
+      }
+      batch.set(doc(db, 'rooms', roomId, 'messages', leaveMsgId), leavePayload);
     }
     batch.set(
       doc(db, 'publicProfiles', uid),
@@ -1016,10 +1076,10 @@ export async function updateOwnProfileInFirestore(
   try {
     const batch = writeBatch(db);
     if (Object.keys(userClean).length > 1) {
-      batch.update(doc(db, 'users', uid), userClean);
+      batch.set(doc(db, 'users', uid), userClean, { merge: true });
     }
     if (Object.keys(pubClean).length > 1) {
-      batch.update(doc(db, 'publicProfiles', uid), pubClean);
+      batch.set(doc(db, 'publicProfiles', uid), pubClean, { merge: true });
     }
     await batch.commit();
 
@@ -1573,17 +1633,38 @@ export function subscribeRoomSeats(
   return onSnapshot(
     q,
     (snap) => {
-      const map: Record<number, RoomSeatDoc> = {};
+      // Deduplicate by uid: if a user briefly has >1 seat doc, keep only the newest one
+      const bestSeatByUid = new Map<string, { seatNum: number; tsMs: number; doc: RoomSeatDoc }>();
       snap.docs.forEach((d) => {
         const data = d.data() as RoomSeatDoc;
         const num = Number(data.seatNum || d.id);
-        if (Number.isFinite(num) && num >= 1 && num <= 30 && data.uid) {
-          map[num] = { ...data, seatNum: num };
+        if (!Number.isFinite(num) || num < 1 || num > 30 || !data.uid) return;
+        const tsMs =
+          data.joinedAt?.toMillis?.() ??
+          data.updatedAt?.toMillis?.() ??
+          0;
+        const existing = bestSeatByUid.get(data.uid);
+        if (
+          !existing ||
+          tsMs > existing.tsMs ||
+          (tsMs === existing.tsMs && num > existing.seatNum)
+        ) {
+          bestSeatByUid.set(data.uid, {
+            seatNum: num,
+            tsMs,
+            doc: { ...data, seatNum: num },
+          });
         }
+      });
+      const map: Record<number, RoomSeatDoc> = {};
+      bestSeatByUid.forEach((entry) => {
+        map[entry.seatNum] = entry.doc;
       });
       onData(map);
     },
-    () => onData({}),
+    (err) => {
+      console.warn('subscribeRoomSeats error:', err);
+    },
   );
 }
 
@@ -1749,7 +1830,7 @@ export async function takeRoomSeatInFirestore(
       };
     }
 
-    // If the user is already sitting on this exact seat, just refresh mutable state preserving joinedAt
+    // If the user is already sitting on this exact seat, refresh state AND purge any stale duplicate seats for this uid
     if (seatSnap.exists() && seatSnap.data()?.uid === params.uid) {
       const updatePayload: Record<string, unknown> = {
         name: params.name.trim().slice(0, 80) || 'مستخدم',
@@ -1766,7 +1847,18 @@ export async function takeRoomSeatInFirestore(
       if (params.avatar && params.avatar.length <= 1000) {
         updatePayload.avatar = params.avatar;
       }
-      await updateDoc(seatRef, updatePayload);
+      const dupSnap = await getDocs(
+        query(collection(db, 'rooms', roomId, 'seats'), where('uid', '==', params.uid), limit(30)),
+      );
+      const cleanupBatch = writeBatch(db);
+      cleanupBatch.update(seatRef, updatePayload);
+      dupSnap.docs.forEach((d) => {
+        const docSeatNum = Number(d.data()?.seatNum || d.id);
+        if (d.id !== String(seatNum) && docSeatNum !== seatNum) {
+          cleanupBatch.delete(d.ref);
+        }
+      });
+      await cleanupBatch.commit();
       return { ok: true };
     }
 
@@ -1805,17 +1897,31 @@ export async function takeRoomSeatInFirestore(
       });
     }
 
-    // Remove previous seat only if it actually belongs to this user
+    // Remove ALL other seats belonging to this user so they can never appear duplicated across mics
+    const existingUserSeatsSnap = await getDocs(
+      query(collection(db, 'rooms', roomId, 'seats'), where('uid', '==', params.uid), limit(30)),
+    );
+    const deletedSeatIds = new Set<string>();
+    existingUserSeatsSnap.docs.forEach((d) => {
+      const docSeatNum = Number(d.data()?.seatNum || d.id);
+      if (d.id !== String(seatNum) && docSeatNum !== seatNum) {
+        batch.delete(d.ref);
+        deletedSeatIds.add(d.id);
+      }
+    });
     if (
       params.previousSeatNum &&
       params.previousSeatNum >= 1 &&
       params.previousSeatNum <= 30 &&
       params.previousSeatNum !== seatNum
     ) {
-      const prevRef = doc(db, 'rooms', roomId, 'seats', String(Math.floor(params.previousSeatNum)));
-      const prevSnap = await getDoc(prevRef);
-      if (prevSnap.exists() && prevSnap.data()?.uid === params.uid) {
-        batch.delete(prevRef);
+      const prevId = String(Math.floor(params.previousSeatNum));
+      if (!deletedSeatIds.has(prevId)) {
+        const prevRef = doc(db, 'rooms', roomId, 'seats', prevId);
+        const prevSnap = await getDoc(prevRef);
+        if (prevSnap.exists() && prevSnap.data()?.uid === params.uid) {
+          batch.delete(prevRef);
+        }
       }
     }
 
@@ -1967,21 +2073,62 @@ export function subscribeRoomMessages(
     onData([]);
     return () => {};
   }
-  const q = query(
+  let cancelled = false;
+  let activeUnsub: Unsubscribe | null = null;
+  let usedFallback = false;
+
+  const sortMessagesAsc = (docs: Array<{ id: string; data: () => unknown }>): RoomChatMessageDoc[] => {
+    const items = docs.map((d) => {
+      const raw = d.data() as RoomChatMessageDoc;
+      return { ...raw, id: raw.id || d.id };
+    });
+    items.sort((a, b) => {
+      const aMs = a.createdAt?.toMillis?.();
+      const bMs = b.createdAt?.toMillis?.();
+      const aVal = typeof aMs === 'number' ? aMs : Number.MAX_SAFE_INTEGER;
+      const bVal = typeof bMs === 'number' ? bMs : Number.MAX_SAFE_INTEGER;
+      if (aVal !== bVal) return aVal - bVal;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+    return items;
+  };
+
+  const attachFallback = () => {
+    if (cancelled || usedFallback) return;
+    usedFallback = true;
+    const fallbackQ = query(collection(db, 'rooms', roomId, 'messages'), limit(200));
+    activeUnsub = onSnapshot(
+      fallbackQ,
+      (snap) => onData(sortMessagesAsc(snap.docs)),
+      (err) => {
+        console.warn(`subscribeRoomMessages(${roomId}) fallback error:`, err);
+      },
+    );
+  };
+
+  const primaryQ = query(
     collection(db, 'rooms', roomId, 'messages'),
     orderBy('createdAt', 'desc'),
-    limit(80),
+    limit(150),
   );
-  return onSnapshot(
-    q,
-    (snap) => {
-      const items = snap.docs
-        .map((d) => d.data() as RoomChatMessageDoc)
-        .reverse();
-      onData(items);
+  activeUnsub = onSnapshot(
+    primaryQ,
+    (snap) => onData(sortMessagesAsc(snap.docs)),
+    (err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'failed-precondition') {
+        activeUnsub?.();
+        attachFallback();
+        return;
+      }
+      console.warn(`subscribeRoomMessages(${roomId}) error:`, err);
     },
-    () => onData([]),
   );
+
+  return () => {
+    cancelled = true;
+    activeUnsub?.();
+  };
 }
 
 export async function sendRoomMessageInFirestore(params: {
@@ -2484,11 +2631,12 @@ export async function settleLuckyDrawInFirestore(
 
   const attemptSettle = () =>
     runTransaction(db, async (tx) => {
-      const [walletSnap, agencySnap, drawSnap, ...otherSnaps] = await Promise.all([
+      // Never read/write other users' private /users/{uid} docs (blocked by security rules for non-owners).
+      // Other recipients receive an immutable giftDiamondCredits doc with claimed: false and claim it atomically.
+      const [walletSnap, agencySnap, drawSnap] = await Promise.all([
         tx.get(walletRef),
         tx.get(agencyRef),
         tx.get(drawRef),
-        ...otherRecipientUids.map((rUid) => tx.get(doc(db, 'users', rUid))),
       ]);
       if (drawSnap.exists()) {
         throw new Error('LUCKY_DUPLICATE');
@@ -2602,6 +2750,7 @@ export async function settleLuckyDrawInFirestore(
           diamondsAwarded: perRecipientDiamonds,
           sourceType: 'lucky_gift',
           drawId: draw.drawId,
+          claimed: true,
           createdAt: serverTimestamp(),
         });
       }
@@ -2625,13 +2774,10 @@ export async function settleLuckyDrawInFirestore(
       });
       tx.update(walletRef, senderUpdate);
 
-      // Credit every other real selected mic recipient 1:1 in diamonds (1 coin = 1 diamond)
+      // Write unclaimed 1:1 diamond receipt for every other selected mic recipient (recipient claims atomically on their device)
       otherRecipientUids.forEach((rUid, idx) => {
-        const rSnap = otherSnaps[idx];
-        if (!rSnap || !rSnap.exists()) return;
         const creditId = `ldm-${draw.drawId.slice(0, 48)}-${idx}`;
-        const prevDiamonds = Math.max(0, Math.floor(Number(rSnap.data()?.diamonds ?? 0)));
-        const rName = recipientNameMap.get(rUid) || String(rSnap.data()?.displayName || '');
+        const rName = recipientNameMap.get(rUid) || '';
         tx.set(doc(db, 'giftDiamondCredits', creditId), {
           creditId,
           senderUid: draw.senderUid,
@@ -2646,12 +2792,8 @@ export async function settleLuckyDrawInFirestore(
           diamondsAwarded: perRecipientDiamonds,
           sourceType: 'lucky_gift',
           drawId: draw.drawId,
+          claimed: false,
           createdAt: serverTimestamp(),
-        });
-        tx.update(doc(db, 'users', rUid), {
-          diamonds: prevDiamonds + perRecipientDiamonds,
-          lastDiamondCreditId: creditId,
-          updatedAt: serverTimestamp(),
         });
       });
 
@@ -2725,21 +2867,25 @@ export async function syncEquippedLoadoutToFirestore(
   const waveKind = toVisualKind(loadout.wave?.kind);
   patch.equippedWaveUrl = waveUrl;
   if (waveKind) patch.equippedWaveKind = waveKind;
+  patch.equippedWaveExpiresAt = loadout.wave?.permanent ? 0 : Math.max(0, Math.floor(Number(loadout.wave?.expiresAt ?? 0)));
 
   const entryUrl = loadout.entry?.url && loadout.entry.url.length <= 1000 ? loadout.entry.url : '';
   const entryKind = toVisualKind(loadout.entry?.kind);
   patch.equippedEntryUrl = entryUrl;
   if (entryKind) patch.equippedEntryKind = entryKind;
+  patch.equippedEntryExpiresAt = loadout.entry?.permanent ? 0 : Math.max(0, Math.floor(Number(loadout.entry?.expiresAt ?? 0)));
 
   const bubbleUrl = loadout.bubble?.url && loadout.bubble.url.length <= 1000 ? loadout.bubble.url : '';
   const bubbleKind = toVisualKind(loadout.bubble?.kind);
   patch.equippedBubbleUrl = bubbleUrl;
   if (bubbleKind) patch.equippedBubbleKind = bubbleKind;
+  patch.equippedBubbleExpiresAt = loadout.bubble?.permanent ? 0 : Math.max(0, Math.floor(Number(loadout.bubble?.expiresAt ?? 0)));
 
   const bannerUrl = loadout.banner?.url && loadout.banner.url.length <= 1000 ? loadout.banner.url : '';
   const bannerKind = toVisualKind(loadout.banner?.kind);
   patch.equippedBannerUrl = bannerUrl;
   if (bannerKind) patch.equippedBannerKind = bannerKind;
+  patch.equippedBannerExpiresAt = loadout.banner?.permanent ? 0 : Math.max(0, Math.floor(Number(loadout.banner?.expiresAt ?? 0)));
 
   if (typeof counts?.ownedFramesCount === 'number') {
     patch.ownedFramesCount = Math.max(0, Math.min(1000, Math.floor(counts.ownedFramesCount)));
@@ -2749,7 +2895,7 @@ export async function syncEquippedLoadoutToFirestore(
   }
 
   try {
-    await updateDoc(doc(db, 'publicProfiles', uid), patch);
+    await setDoc(doc(db, 'publicProfiles', uid), patch, { merge: true });
   } catch (err) {
     console.warn('syncEquippedLoadoutToFirestore skipped:', err);
   }
@@ -3516,23 +3662,125 @@ function mapGiftCreditDoc(id: string, raw: Record<string, unknown>): GiftCreditL
   };
 }
 
-export function subscribeGlobalGiftCredits(
-  onRows: (rows: GiftCreditLeaderboardRow[]) => void,
+/**
+ * Watches incoming unclaimed giftDiamondCredits for the signed-in recipient
+ * and atomically claims each into /users/{uid}.diamonds with claimed: false -> true.
+ */
+export function subscribeAndClaimIncomingGiftDiamonds(
+  uid: string,
+  onClaimed?: (claimedTotal: number, count: number) => void,
 ): Unsubscribe {
+  if (!uid || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid)) {
+    return () => {};
+  }
+  const inFlight = new Set<string>();
   const q = query(
     collection(db, 'giftDiamondCredits'),
-    orderBy('createdAt', 'desc'),
-    limit(1500),
+    where('recipientUid', '==', uid),
+    where('claimed', '==', false),
+    limit(50),
   );
   return onSnapshot(
     q,
     (snap) => {
+      snap.docs.forEach((creditDoc) => {
+        const creditId = creditDoc.id;
+        if (inFlight.has(creditId)) return;
+        const raw = creditDoc.data() as { diamondsAwarded?: number; claimed?: boolean };
+        if (raw.claimed !== false) return;
+        const awarded = Math.max(0, Math.floor(Number(raw.diamondsAwarded ?? 0)));
+        if (awarded <= 0) return;
+        inFlight.add(creditId);
+        void runTransaction(db, async (tx) => {
+          const creditRef = doc(db, 'giftDiamondCredits', creditId);
+          const userRef = doc(db, 'users', uid);
+          const [cSnap, uSnap] = await Promise.all([tx.get(creditRef), tx.get(userRef)]);
+          if (!cSnap.exists() || !uSnap.exists()) return 0;
+          const cData = cSnap.data() as { claimed?: boolean; recipientUid?: string; diamondsAwarded?: number };
+          if (cData.recipientUid !== uid || cData.claimed !== false) return 0;
+          const creditAmt = Math.max(0, Math.floor(Number(cData.diamondsAwarded ?? 0)));
+          if (creditAmt <= 0) return 0;
+          const prevDiamonds = Math.max(0, Math.floor(Number(uSnap.data()?.diamonds ?? 0)));
+          tx.update(creditRef, {
+            claimed: true,
+            claimedAt: serverTimestamp(),
+          });
+          tx.update(userRef, {
+            diamonds: prevDiamonds + creditAmt,
+            lastDiamondCreditId: creditId,
+            updatedAt: serverTimestamp(),
+          });
+          return creditAmt;
+        })
+          .then((claimedAmt) => {
+            if (claimedAmt && claimedAmt > 0) {
+              onClaimed?.(claimedAmt, 1);
+            }
+          })
+          .catch((err) => {
+            console.warn('claimIncomingGiftDiamond failed:', creditId, err);
+          })
+          .finally(() => {
+            inFlight.delete(creditId);
+          });
+      });
+    },
+    (err) => {
+      console.warn('subscribeAndClaimIncomingGiftDiamonds skipped:', err);
+    },
+  );
+}
+
+export function subscribeGlobalGiftCredits(
+  onRows: (rows: GiftCreditLeaderboardRow[]) => void,
+): Unsubscribe {
+  let cancelled = false;
+  let activeUnsub: Unsubscribe | null = null;
+  let usedFallback = false;
+
+  const attachFallback = () => {
+    if (cancelled || usedFallback) return;
+    usedFallback = true;
+    const fallbackQ = query(collection(db, 'giftDiamondCredits'), limit(2000));
+    activeUnsub = onSnapshot(
+      fallbackQ,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => mapGiftCreditDoc(d.id, d.data() as Record<string, unknown>))
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        onRows(list);
+      },
+      (err) => {
+        console.error('subscribeGlobalGiftCredits fallback failed:', err);
+      },
+    );
+  };
+
+  const primaryQ = query(
+    collection(db, 'giftDiamondCredits'),
+    orderBy('createdAt', 'desc'),
+    limit(1500),
+  );
+  activeUnsub = onSnapshot(
+    primaryQ,
+    (snap) => {
       onRows(snap.docs.map((d) => mapGiftCreditDoc(d.id, d.data() as Record<string, unknown>)));
     },
     (err) => {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'failed-precondition') {
+        activeUnsub?.();
+        attachFallback();
+        return;
+      }
       console.error('subscribeGlobalGiftCredits failed:', err);
     },
   );
+
+  return () => {
+    cancelled = true;
+    activeUnsub?.();
+  };
 }
 
 export function subscribeRoomGiftCredits(

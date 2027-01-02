@@ -27,6 +27,7 @@ import {
   inventoryToLoadout,
   isOwnedAssetActive,
   loadUserStoreInventory,
+  subscribeUserStoreInventoryCloud,
   unequipStoreSlot,
   type EquipSlot,
   type EquippedStoreLoadout,
@@ -232,6 +233,9 @@ export const MyBagScreen: React.FC<MyBagScreenProps> = ({
 
   useEffect(() => {
     setInventory(loadUserStoreInventory(uid));
+    return subscribeUserStoreInventoryCloud(uid, (cloudMerged) => {
+      setInventory(cloudMerged);
+    });
   }, [uid]);
 
   const loadStorageEntitlements = useCallback(async () => {

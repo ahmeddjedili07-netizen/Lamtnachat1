@@ -105,7 +105,7 @@ service cloud.firestore {
     // Non-PII public profile schema validation (zero email/phone allowed)
     function isValidPublicProfile(data) {
       return data.keys().hasAll(['uid', 'displayName', 'country', 'vipTier', 'charmLevel', 'wealthLevel', 'cpScore', 'isOnline', 'roomLocked', 'updatedAt']) &&
-        data.keys().hasOnly(['uid', 'accountId', 'displayName', 'photoURL', 'previousStaticPhotoURL', 'animatedAvatarExpiresAt', 'animatedAvatarIsGif', 'coverUrl', 'equippedFrameUrl', 'equippedFrameKind', 'equippedFrameName', 'equippedFrameExpiresAt', 'equippedWaveUrl', 'equippedWaveKind', 'equippedEntryUrl', 'equippedEntryKind', 'equippedBubbleUrl', 'equippedBubbleKind', 'equippedBannerUrl', 'equippedBannerKind', 'ownedFramesCount', 'ownedVehiclesCount', 'country', 'gender', 'age', 'bio', 'vipTier', 'charmLevel', 'wealthLevel', 'cpScore', 'isOnline', 'currentRoomId', 'ownedRoomId', 'ownedRoomNumber', 'roomLocked', 'lastActiveAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'accountId', 'displayName', 'photoURL', 'previousStaticPhotoURL', 'animatedAvatarExpiresAt', 'animatedAvatarIsGif', 'coverUrl', 'equippedFrameUrl', 'equippedFrameKind', 'equippedFrameName', 'equippedFrameExpiresAt', 'equippedWaveUrl', 'equippedWaveKind', 'equippedWaveExpiresAt', 'equippedEntryUrl', 'equippedEntryKind', 'equippedEntryExpiresAt', 'equippedBubbleUrl', 'equippedBubbleKind', 'equippedBubbleExpiresAt', 'equippedBannerUrl', 'equippedBannerKind', 'equippedBannerExpiresAt', 'ownedFramesCount', 'ownedVehiclesCount', 'country', 'gender', 'age', 'bio', 'vipTier', 'charmLevel', 'wealthLevel', 'cpScore', 'isOnline', 'currentRoomId', 'ownedRoomId', 'ownedRoomNumber', 'roomLocked', 'lastActiveAt', 'updatedAt']) &&
         data.uid is string && isValidId(data.uid) &&
         (!('accountId' in data) || isValidNumericAccountId(data.accountId)) &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
@@ -120,12 +120,16 @@ service cloud.firestore {
         (!('equippedFrameExpiresAt' in data) || (data.equippedFrameExpiresAt is number && data.equippedFrameExpiresAt >= 0)) &&
         (!('equippedWaveUrl' in data) || (data.equippedWaveUrl is string && data.equippedWaveUrl.size() <= 1000)) &&
         (!('equippedWaveKind' in data) || data.equippedWaveKind in ['svga', 'video', 'image']) &&
+        (!('equippedWaveExpiresAt' in data) || (data.equippedWaveExpiresAt is number && data.equippedWaveExpiresAt >= 0)) &&
         (!('equippedEntryUrl' in data) || (data.equippedEntryUrl is string && data.equippedEntryUrl.size() <= 1000)) &&
         (!('equippedEntryKind' in data) || data.equippedEntryKind in ['svga', 'video', 'image']) &&
+        (!('equippedEntryExpiresAt' in data) || (data.equippedEntryExpiresAt is number && data.equippedEntryExpiresAt >= 0)) &&
         (!('equippedBubbleUrl' in data) || (data.equippedBubbleUrl is string && data.equippedBubbleUrl.size() <= 1000)) &&
         (!('equippedBubbleKind' in data) || data.equippedBubbleKind in ['svga', 'video', 'image']) &&
+        (!('equippedBubbleExpiresAt' in data) || (data.equippedBubbleExpiresAt is number && data.equippedBubbleExpiresAt >= 0)) &&
         (!('equippedBannerUrl' in data) || (data.equippedBannerUrl is string && data.equippedBannerUrl.size() <= 1000)) &&
         (!('equippedBannerKind' in data) || data.equippedBannerKind in ['svga', 'video', 'image']) &&
+        (!('equippedBannerExpiresAt' in data) || (data.equippedBannerExpiresAt is number && data.equippedBannerExpiresAt >= 0)) &&
         (!('ownedFramesCount' in data) || (data.ownedFramesCount is number && data.ownedFramesCount >= 0 && data.ownedFramesCount <= 1000)) &&
         (!('ownedVehiclesCount' in data) || (data.ownedVehiclesCount is number && data.ownedVehiclesCount >= 0 && data.ownedVehiclesCount <= 1000)) &&
         data.country is string && data.country.size() >= 2 && data.country.size() <= 4 &&
@@ -475,7 +479,7 @@ service cloud.firestore {
 
     function isValidGiftDiamondCreditDoc(data) {
       return data.keys().hasAll(['creditId', 'senderUid', 'recipientUid', 'roomId', 'giftId', 'giftName', 'unitPrice', 'quantity', 'diamondsAwarded', 'sourceType', 'createdAt']) &&
-        data.keys().hasOnly(['creditId', 'senderUid', 'senderName', 'recipientUid', 'recipientName', 'roomId', 'giftId', 'giftName', 'unitPrice', 'quantity', 'diamondsAwarded', 'sourceType', 'drawId', 'createdAt']) &&
+        data.keys().hasOnly(['creditId', 'senderUid', 'senderName', 'recipientUid', 'recipientName', 'roomId', 'giftId', 'giftName', 'unitPrice', 'quantity', 'diamondsAwarded', 'sourceType', 'drawId', 'claimed', 'claimedAt', 'createdAt']) &&
         data.creditId is string && isValidId(data.creditId) &&
         data.senderUid is string && isValidId(data.senderUid) &&
         (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 80)) &&
@@ -493,7 +497,29 @@ service cloud.firestore {
           (data.sourceType == 'gift' && !('drawId' in data)) ||
           (data.sourceType == 'lucky_gift' && 'drawId' in data && data.drawId is string && isValidId(data.drawId))
         ) &&
+        (!('claimed' in data) || data.claimed is bool) &&
+        (!('claimedAt' in data) || data.claimedAt is timestamp) &&
         data.createdAt is timestamp;
+    }
+
+    function isValidClaimedDiamondCredit(prevData, nextData, targetUserId) {
+      return 'lastDiamondCreditId' in nextData &&
+        nextData.lastDiamondCreditId is string &&
+        isValidId(nextData.lastDiamondCreditId) &&
+        exists(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)) &&
+        get(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)).data.recipientUid == targetUserId &&
+        ('claimed' in get(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)).data) &&
+        get(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)).data.claimed == false &&
+        getAfter(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)).data.claimed == true &&
+        nextData.diamonds == prevData.get('diamonds', 0) + get(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)).data.diamondsAwarded;
+    }
+
+    function isValidStoreInventoryDoc(data) {
+      return data.keys().hasAll(['items', 'equipped', 'updatedAt']) &&
+        data.keys().hasOnly(['items', 'equipped', 'updatedAt']) &&
+        data.items is map && data.items.size() <= 300 &&
+        data.equipped is map && data.equipped.size() <= 10 &&
+        data.updatedAt is timestamp;
     }
 
     function isValidDiamondGiftCredit(prevData, nextData, targetUserId) {
@@ -914,6 +940,7 @@ service cloud.firestore {
             (
               incoming().diamonds == existing().diamonds ||
               isValidDiamondGiftCredit(existing(), incoming(), userId) ||
+              isValidClaimedDiamondCredit(existing(), incoming(), userId) ||
               isValidDiamondExchangeUpdate(existing(), incoming(), userId)
             ) &&
             incoming().vipPoints == existing().vipPoints &&
@@ -1050,6 +1077,18 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['read']);
         allow delete: if isValidId(userId) && isValidId(notifId) && (isOwner(userId) || isAdmin());
       }
+
+      // Subcollection: cloud-synced store inventory & equipped loadout (survives device changes & reinstalls)
+      match /storeInventory/{docId} {
+        allow get: if isValidId(userId) && docId == 'main' && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) &&
+          docId == 'main' &&
+          isOwner(userId) &&
+          isValidStoreInventoryDoc(incoming()) &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && docId == 'main' && isAdmin();
+      }
     }
 
     // 6. Non-PII public profiles directory (safe for discovery & live leaderboards)
@@ -1095,7 +1134,7 @@ service cloud.firestore {
                 canClaimAccountId(incoming().accountId, request.auth.uid)
               )
             ) &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'displayName', 'photoURL', 'previousStaticPhotoURL', 'animatedAvatarExpiresAt', 'animatedAvatarIsGif', 'coverUrl', 'equippedFrameUrl', 'equippedFrameKind', 'equippedFrameName', 'equippedFrameExpiresAt', 'equippedWaveUrl', 'equippedWaveKind', 'equippedEntryUrl', 'equippedEntryKind', 'equippedBubbleUrl', 'equippedBubbleKind', 'equippedBannerUrl', 'equippedBannerKind', 'ownedFramesCount', 'ownedVehiclesCount', 'country', 'gender', 'age', 'bio', 'vipTier', 'charmLevel', 'wealthLevel', 'isOnline', 'currentRoomId', 'ownedRoomId', 'ownedRoomNumber', 'roomLocked', 'lastActiveAt', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['accountId', 'displayName', 'photoURL', 'previousStaticPhotoURL', 'animatedAvatarExpiresAt', 'animatedAvatarIsGif', 'coverUrl', 'equippedFrameUrl', 'equippedFrameKind', 'equippedFrameName', 'equippedFrameExpiresAt', 'equippedWaveUrl', 'equippedWaveKind', 'equippedWaveExpiresAt', 'equippedEntryUrl', 'equippedEntryKind', 'equippedEntryExpiresAt', 'equippedBubbleUrl', 'equippedBubbleKind', 'equippedBubbleExpiresAt', 'equippedBannerUrl', 'equippedBannerKind', 'equippedBannerExpiresAt', 'ownedFramesCount', 'ownedVehiclesCount', 'country', 'gender', 'age', 'bio', 'vipTier', 'charmLevel', 'wealthLevel', 'isOnline', 'currentRoomId', 'ownedRoomId', 'ownedRoomNumber', 'roomLocked', 'lastActiveAt', 'updatedAt'])
           )
         );
       allow delete: if isValidId(userId) && isAdmin();
@@ -1437,7 +1476,7 @@ service cloud.firestore {
       allow read, write: if isValidId(reviewId) && isOwnerEmail();
     }
 
-    // 13. Immutable Gift Coin -> Diamond 1:1 Credit Receipts (non-PII; readable by signed-in users for profile received gifts & top supporters)
+    // 13. Immutable Gift Coin -> Diamond 1:1 Credit Receipts (non-PII; sender writes after coin spend, recipient claims own unclaimed diamonds)
     match /giftDiamondCredits/{creditId} {
       allow get: if isValidId(creditId) && isSignedIn();
       allow list: if isSignedIn();
@@ -1446,8 +1485,40 @@ service cloud.firestore {
         isValidGiftDiamondCreditDoc(incoming()) &&
         incoming().creditId == creditId &&
         incoming().senderUid == request.auth.uid &&
-        incoming().createdAt == request.time;
-      allow update, delete: if false;
+        (!('claimedAt' in incoming())) &&
+        incoming().createdAt == request.time &&
+        (
+          isOwnerEmail() ||
+          (
+            incoming().sourceType == 'lucky_gift' &&
+            existsAfter(/databases/$(database)/documents/luckyDraws/$(incoming().drawId)) &&
+            getAfter(/databases/$(database)/documents/luckyDraws/$(incoming().drawId)).data.senderUid == request.auth.uid &&
+            incoming().recipientUid in getAfter(/databases/$(database)/documents/luckyDraws/$(incoming().drawId)).data.recipientUids &&
+            incoming().diamondsAwarded ==
+              getAfter(/databases/$(database)/documents/luckyDraws/$(incoming().drawId)).data.unitPrice *
+              getAfter(/databases/$(database)/documents/luckyDraws/$(incoming().drawId)).data.quantity
+          ) ||
+          (
+            incoming().sourceType == 'gift' &&
+            (
+              getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins < get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins ||
+              (
+                exists(/databases/$(database)/documents/rechargeAgencies/$(request.auth.uid)) &&
+                get(/databases/$(database)/documents/rechargeAgencies/$(request.auth.uid)).data.status == 'active' &&
+                getAfter(/databases/$(database)/documents/rechargeAgencies/$(request.auth.uid)).data.coinBalance < get(/databases/$(database)/documents/rechargeAgencies/$(request.auth.uid)).data.coinBalance
+              )
+            )
+          )
+        );
+      allow update: if isValidId(creditId) &&
+        isSignedIn() &&
+        existing().recipientUid == request.auth.uid &&
+        ('claimed' in existing()) &&
+        existing().claimed == false &&
+        incoming().claimed == true &&
+        incoming().claimedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'claimedAt']);
+      allow delete: if false;
     }
 
     // 14. Diamond Exchange Records (50% to coins, or 50% + 50,000 bonus to recharge agency)

@@ -59,7 +59,7 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
   onSelectUser,
 }) => {
   const [tab, setTab] = useState<'wealth' | 'charm'>('wealth');
-  const [period, setPeriod] = useState<Exclude<RankingTimePeriod, 'lastMonth'>>('daily');
+  const [period, setPeriod] = useState<RankingTimePeriod>('weekly');
   const [extraUsers, setExtraUsers] = useState<SocialUser[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -215,13 +215,14 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
           </button>
         </div>
 
-        {/* Period Sub-Tabs (الرتبة اليومية | الترتيب الأسبوعي | الترتيب الشهري) */}
-        <div className="relative z-10 px-4 pt-1 pb-3 flex items-center justify-center gap-2">
+        {/* Period Sub-Tabs (الرتبة اليومية | الترتيب الأسبوعي | الترتيب الشهري | الشهر الماضي) */}
+        <div className="relative z-10 px-3 pt-1 pb-3 flex items-center justify-center flex-wrap gap-1.5">
           {(
             [
-              { id: 'daily', label: 'الرتبة اليومية' },
-              { id: 'weekly', label: 'الترتيب الأسبوعي' },
-              { id: 'monthly', label: 'الترتيب الشهري' },
+              { id: 'daily', label: 'اليومي' },
+              { id: 'weekly', label: 'الأسبوعي' },
+              { id: 'monthly', label: 'الشهري' },
+              { id: 'lastMonth', label: 'الشهر الماضي' },
             ] as const
           ).map((p) => {
             const active = period === p.id;
@@ -230,7 +231,7 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
                 key={p.id}
                 type="button"
                 onClick={() => setPeriod(p.id)}
-                className={`px-3.5 py-1.5 rounded-full text-xs font-extrabold transition-all cursor-pointer border ${
+                className={`px-3 py-1.5 rounded-full text-[11px] font-extrabold transition-all cursor-pointer border whitespace-nowrap ${
                   active
                     ? 'bg-gradient-to-l from-[#8B5CF6] to-[#6366F1] border-fuchsia-300/80 text-white shadow-[0_0_14px_rgba(139,92,246,0.65)]'
                     : 'bg-black/30 border-white/15 text-purple-200/70 hover:text-white'
