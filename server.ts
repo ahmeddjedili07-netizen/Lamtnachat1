@@ -342,13 +342,15 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '512kb' }));
 
-  // Allow standalone Capacitor Android/iOS APK origins to call /api/* securely
+  // Allow standalone Capacitor Android/iOS APK, GitHub Pages, and AI Studio preview origins to call /api/* securely
   const allowedNativeOrigins = new Set([
     'https://localhost',
     'http://localhost',
     'capacitor://localhost',
     'ionic://localhost',
     'https://ahmeddjedili07-netizen.github.io',
+    'https://ais-dev-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app',
+    'https://ais-pre-jvslfo4nnz7lwpxyixxlnh-802766250607.europe-west1.run.app',
   ]);
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
