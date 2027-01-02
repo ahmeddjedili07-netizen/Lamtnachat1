@@ -2815,6 +2815,7 @@ export default function App() {
             sharedUnlockAudio={activeId === joinedRoomId ? sharedUnlockAudio : undefined}
             sharedDisconnectVoice={activeId === joinedRoomId ? sharedDisconnectVoice : undefined}
             sharedVoiceStatus={activeId === joinedRoomId ? sharedVoiceStatus : undefined}
+            sharedAudioBlocked={activeId === joinedRoomId ? sharedAudioBlocked : undefined}
             onMinimize={() => handleMinimizeRoom(activeId)}
             onExit={() => handleExitRoom(activeId)}
           />

@@ -282,6 +282,7 @@ interface VoiceRoomProps {
   sharedUnlockAudio?: () => Promise<void>;
   sharedDisconnectVoice?: () => Promise<void>;
   sharedVoiceStatus?: string;
+  sharedAudioBlocked?: boolean;
   onMinimize?: () => void;
   onExit: () => void;
 }
@@ -332,6 +333,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   sharedActiveSpeakerIds,
   sharedUnlockAudio,
   sharedDisconnectVoice,
+  sharedVoiceStatus,
+  sharedAudioBlocked,
   onMinimize,
   onExit,
 }) => {
@@ -1180,6 +1183,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   const activeSpeakerIds = hasSharedVoice ? sharedActiveSpeakerIds : localVoice.activeSpeakerIds;
   const unlockAudio = sharedUnlockAudio ?? localVoice.unlockAudio;
   const disconnectVoice = sharedDisconnectVoice ?? localVoice.disconnectVoice;
+  const effectiveVoiceStatus = hasSharedVoice ? sharedVoiceStatus : localVoice.voiceStatus;
+  const effectiveAudioBlocked = Boolean(hasSharedVoice ? sharedAudioBlocked : localVoice.audioPlaybackBlocked);
 
   // Real-time Kick / Blacklist enforcement: eject user immediately if added to /rooms/{roomId}/banned
   useEffect(() => {
@@ -2366,7 +2371,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   );
 
   return (
-    <div className="relative isolate h-[100dvh] min-h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-[#120624]">
+    <div className="relative isolate h-[100dvh] sm:h-full max-h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-[#120624]">
       <input
         ref={roomCoverInputRef}
         type="file"
@@ -2540,7 +2545,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
           className="fixed inset-0 z-[70] pointer-events-none flex items-center justify-center"
         >
           {activeGift.videoUrl ? (
-            <div className="fixed inset-0 w-screen h-screen overflow-hidden">
+            <div className="absolute inset-0 w-full h-full overflow-hidden">
               <AlphaVideoPlayer
                 url={activeGift.videoUrl}
                 companionAudioUrl={roomState.giftSounds ? activeGift.audioUrl : undefined}
@@ -2549,13 +2554,14 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
                 muted={!roomState.giftSounds}
                 fullScreen
                 hideLoader
+                fallbackImageUrl={activeGift.imageUrl || undefined}
                 maxWidth={720}
                 onEnded={finishActiveGift}
                 className="w-full h-full"
               />
             </div>
           ) : activeGift.svgaUrl ? (
-            <div className="fixed inset-0 w-screen h-screen flex items-center justify-center">
+            <div className="absolute inset-0 w-full h-full flex items-center justify-center">
               <SvgaPlayer
                 url={activeGift.svgaUrl}
                 alt={activeGift.name}
@@ -2566,7 +2572,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
               />
             </div>
           ) : activeGift.imageUrl ? (
-            <div className="fixed inset-0 w-screen h-screen flex items-center justify-center bg-black/30">
+            <div className="absolute inset-0 w-full h-full flex items-center justify-center bg-black/30">
               <img
                 src={activeGift.imageUrl}
                 alt={activeGift.name}
@@ -2779,6 +2785,32 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
               <X className="w-3 h-3 text-white/75" />
             </button>
           )}
+          {effectiveAudioBlocked && (
+            <button
+              type="button"
+              onClick={() => {
+                void unlockAudio();
+                onToast('تم تفعيل الصوت داخل الغرفة');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/90 hover:bg-amber-400 border border-[#FEF08A] text-[11px] font-extrabold text-[#1A0C2B] shadow-[0_0_16px_rgba(245,158,11,0.55)] cursor-pointer animate-pulse"
+            >
+              <Volume2 className="w-3.5 h-3.5 shrink-0" />
+              <span>اضغط لتفعيل الصوت</span>
+            </button>
+          )}
+          {!effectiveAudioBlocked && effectiveVoiceStatus === 'error' && (
+            <button
+              type="button"
+              onClick={() => {
+                void unlockAudio();
+                onToast('جاري إعادة محاولة الاتصال بالصوت...');
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/85 hover:bg-rose-500 border border-rose-300/60 text-[10.5px] font-extrabold text-white cursor-pointer"
+            >
+              <MicOff className="w-3 h-3 shrink-0" />
+              <span>تعذر اتصال الصوت</span>
+            </button>
+          )}
         </div>
         <button
           type="button"
@@ -2803,8 +2835,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       )}
 
       {/* Mic Seat Grid */}
-      <div className="relative z-10 max-w-2xl w-full mx-auto px-3 sm:px-6 pt-3 pb-4">
-        <div className={`grid ${gridColsClass} gap-x-2 gap-y-3 sm:gap-y-4 place-items-center`}>
+      <div className="relative z-10 max-w-2xl w-full mx-auto px-3 sm:px-6 pt-1.5 pb-2 shrink-0">
+        <div className={`grid ${gridColsClass} gap-x-2 gap-y-2 sm:gap-y-3.5 place-items-center`}>
           {Array.from({ length: seatsCount }, (_, idx) => {
             const seatNum = idx + 1;
             const occ = effectiveSeats[seatNum];
@@ -2971,7 +3003,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       </div>
 
       {/* Live Chat Feed & Side Widget */}
-      <div className="relative z-10 flex-1 flex flex-col max-w-2xl w-full mx-auto px-4 pb-2 min-h-[210px]">
+      <div className="relative z-10 flex-1 flex flex-col max-w-2xl w-full mx-auto px-4 pb-2 min-h-[120px] overflow-hidden">
         <div className="flex items-center gap-5 mb-2 text-xs sm:text-sm font-bold">
           {[
             { id: 'all' as const, label: 'الجميع' },

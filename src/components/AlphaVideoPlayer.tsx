@@ -19,6 +19,8 @@ interface AlphaVideoPlayerProps {
   maxWidth?: number;
   fullScreen?: boolean;
   hideLoader?: boolean;
+  /** Optional static preview image shown while loading or if video decode fails on restricted devices. */
+  fallbackImageUrl?: string;
   onEnded?: () => void;
   onReady?: () => void;
   onLayoutDetected?: (isPackedAlpha: boolean) => void;
@@ -900,6 +902,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
   maxWidth = 720,
   fullScreen = false,
   hideLoader = false,
+  fallbackImageUrl,
   onEnded,
   onReady,
   onLayoutDetected,
@@ -983,6 +986,10 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     let playbackVisible = false;
     let companionFailed = false;
     let playRequested = false;
+    let startedSrc = false;
+    let corsRemoved = false;
+    let cacheWaitTimer = 0;
+    let readyFallbackTimer = 0;
     let glState: WebGLRendererState | null = initWebGLAlphaRenderer(outCanvas);
     let ctx2d: CanvasRenderingContext2D | null = null;
     if (!glState) {
@@ -1266,6 +1273,14 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       if (cancelled) return;
 
       if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 && srcCtx) {
+        // If CORS attribute had to be removed for iOS Safari playback, skip canvas pixel read
+        if (corsRemoved) {
+          if (layout === undefined) {
+            enterNonAlphaFullScreen(true);
+          }
+          return;
+        }
+
         // Fast path: check session cache first (0ms detection!)
         if (layout === undefined) {
           if (isCachedNonAlpha(url)) {
@@ -1360,6 +1375,9 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       if (video.videoWidth > 0 && video.videoHeight > 0) {
         setIsPortraitFallback(video.videoWidth / video.videoHeight < 0.85);
       }
+      if (corsRemoved && layout === undefined) {
+        enterNonAlphaFullScreen(true);
+      }
       if (video.paused || !playRequested) {
         attemptVideoPlay();
       }
@@ -1414,14 +1432,22 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
 
     const handleError = () => {
       if (cancelled) return;
-      if (retryCount < 1) {
+      if (retryCount === 0) {
         retryCount++;
-        const retrySrc =
-          video.src !== url && proxiedUrl !== url
-            ? url
-            : proxiedUrl.includes('?')
-              ? `${proxiedUrl}&r=1`
-              : `${proxiedUrl}?r=1`;
+        // First retry: direct URL without crossOrigin (fixes iOS Safari / iframe CORS video failures)
+        corsRemoved = true;
+        video.removeAttribute('crossorigin');
+        video.crossOrigin = null;
+        video.src = url;
+        video.load();
+        attemptVideoPlay();
+        return;
+      }
+      if (retryCount === 1) {
+        retryCount++;
+        const retrySrc = proxiedUrl.includes('?')
+          ? `${proxiedUrl}&r=1`
+          : `${proxiedUrl}?r=1`;
         video.src = retrySrc;
         video.load();
         attemptVideoPlay();
@@ -1442,26 +1468,42 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     video.addEventListener('error', handleError);
 
     const startWithSrc = (targetSrc: string) => {
-      if (cancelled) return;
+      if (cancelled || startedSrc) return;
+      startedSrc = true;
+      window.clearTimeout(cacheWaitTimer);
       video.src = targetSrc;
       video.load();
       // CRITICAL FOR iOS SAFARI: Invoke video.play() immediately instead of waiting for loadeddata/canplay!
       attemptVideoPlay();
       rafId = requestAnimationFrame(renderLoop);
+      // Safety net: if layout detection stalls on mobile Safari even though video frames are ready,
+      // promote directly to visible native <video> playback instead of leaving the screen blank.
+      readyFallbackTimer = window.setTimeout(() => {
+        if (!cancelled && layout === undefined && video.readyState >= 2 && video.videoWidth > 0) {
+          enterNonAlphaFullScreen(true);
+        }
+      }, 450);
     };
 
     const hotVideo = getHotMediaUrl(url);
     if (hotVideo) {
       startWithSrc(hotVideo);
     } else {
+      cacheWaitTimer = window.setTimeout(() => {
+        if (!cancelled && !startedSrc) {
+          startWithSrc(proxiedUrl);
+        }
+      }, 650);
       void resolveEncryptedOrStreamUrl(url, proxiedUrl, 'video/mp4', true).then((res) => {
-        if (cancelled) return;
+        if (cancelled || startedSrc) return;
         startWithSrc(res.url);
       });
     }
 
     return () => {
       cancelled = true;
+      window.clearTimeout(cacheWaitTimer);
+      window.clearTimeout(readyFallbackTimer);
       if (fullScreen) {
         setGiftPlaybackBusy(false);
       }
@@ -1519,6 +1561,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       <video
         ref={sourceVideoRef}
         autoPlay
+        muted={muted || Boolean(companionAudioUrl)}
         playsInline
         crossOrigin="anonymous"
         aria-hidden={!isFallbackVisible}
@@ -1548,6 +1591,26 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         }`}
       />
 
+      {/* Instant poster / fallback image so a sent gift is NEVER invisible on slow networks or restricted Safari */}
+      {fallbackImageUrl && (status === 'error' || (fullScreen && status === 'loading')) && (
+        <div
+          className={`pointer-events-none flex items-center justify-center ${
+            fullScreen ? 'absolute inset-0 p-6 bg-black/20' : 'w-full h-full'
+          }`}
+        >
+          <img
+            src={fallbackImageUrl}
+            alt={alt}
+            referrerPolicy="no-referrer"
+            className={
+              status === 'error'
+                ? 'max-w-[82%] max-h-[72%] object-contain drop-shadow-[0_0_32px_rgba(255,215,0,0.65)] animate-gift-rise'
+                : 'max-w-[60%] max-h-[50%] object-contain opacity-85 drop-shadow-[0_0_24px_rgba(255,215,0,0.45)] animate-pulse'
+            }
+          />
+        </div>
+      )}
+
       {fullScreen && (status === 'canvas' || status === 'fallback') && (
         <button
           type="button"
@@ -1564,7 +1627,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         </button>
       )}
 
-      {status === 'error' && !hideLoader && (
+      {status === 'error' && !fallbackImageUrl && !hideLoader && (
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center text-xs text-amber-200/85 p-3">
           تعذّر تشغيل الفيديو داخل الغرفة
         </div>

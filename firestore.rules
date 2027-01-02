@@ -61,6 +61,12 @@ service cloud.firestore {
         );
     }
 
+    function hasOwnerRole() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'owner';
+    }
+
     function isAdmin() {
       return isSignedIn() && (
         isOwnerEmail() ||
@@ -545,6 +551,7 @@ service cloud.firestore {
             getAfter(/databases/$(database)/documents/giftDiamondCredits/$(nextData.lastDiamondCreditId)).data.sourceType == 'gift' &&
             (
               isOwnerEmail() ||
+              hasOwnerRole() ||
               getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins < get(/databases/$(database)/documents/users/$(request.auth.uid)).data.coins ||
               (
                 exists(/databases/$(database)/documents/rechargeAgencies/$(request.auth.uid)) &&
@@ -995,7 +1002,7 @@ service cloud.firestore {
                   incoming().status == 'completed' &&
                   'deltaCoins' in incoming() &&
                   incoming().deltaCoins is number &&
-                  incoming().deltaCoins < 0
+                  (incoming().deltaCoins < 0 || (incoming().deltaCoins == 0 && (isOwnerEmail() || hasOwnerRole())))
                 ) ||
                 (
                   incoming().type == 'lucky_win' &&
@@ -1489,6 +1496,7 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         (
           isOwnerEmail() ||
+          hasOwnerRole() ||
           (
             incoming().sourceType == 'lucky_gift' &&
             existsAfter(/databases/$(database)/documents/luckyDraws/$(incoming().drawId)) &&

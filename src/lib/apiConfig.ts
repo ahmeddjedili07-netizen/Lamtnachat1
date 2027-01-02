@@ -35,7 +35,8 @@ export function apiUrl(path: string): string {
 }
 
 export function resolveStorageProxyOrDirect(proxyPath: string, rawUrl: string): string {
-  if (API_BASE_URL) return `${API_BASE_URL}${proxyPath}`;
-  if (isStandaloneNativeApp()) return rawUrl;
+  // The standalone VPS token server only hosts /api/livekit/* (no /api/storage-media proxy),
+  // so APK & GitHub Pages builds stream Firebase Storage assets directly with Range support.
+  if (API_BASE_URL || isStandaloneNativeApp()) return rawUrl;
   return proxyPath;
 }

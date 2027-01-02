@@ -546,7 +546,8 @@ export function useLiveKitVoiceRoom({
     };
   }, [voiceStatus, isOnMicSeat, isMuted, resumeAllAttachedAudio]);
 
-  // Instant local voice activity meter using the live published mic track (zero extra getUserMedia prompt)
+  // Instant local voice activity meter using the live published mic track.
+  // Reuses sharedAudioContext so we NEVER create a second AudioContext that disrupts iOS Safari WebRTC audio routing.
   useEffect(() => {
     if (!enabled || !isOnMicSeat || isMuted || !authUid) {
       setLocalSpeaking(false);
@@ -554,7 +555,6 @@ export function useLiveKitVoiceRoom({
     }
     let stopped = false;
     let rafId = 0;
-    let ctx: AudioContext | null = null;
     let source: MediaStreamAudioSourceNode | null = null;
     let attachedTrackId = '';
 
@@ -563,52 +563,49 @@ export function useLiveKitVoiceRoom({
       const room = roomRef.current;
       const pub = room?.localParticipant.getTrackPublication(Track.Source.Microphone);
       const mediaTrack = pub?.track?.mediaStreamTrack;
-      if (mediaTrack && mediaTrack.readyState === 'live' && mediaTrack.id !== attachedTrackId) {
+      if (
+        mediaTrack &&
+        mediaTrack.readyState === 'live' &&
+        mediaTrack.id !== attachedTrackId &&
+        sharedAudioContext &&
+        sharedAudioContext.state === 'running'
+      ) {
         attachedTrackId = mediaTrack.id;
         try {
           source?.disconnect();
-          if (ctx) void ctx.close();
-          const AudioCtx =
-            window.AudioContext ||
-            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-          if (AudioCtx) {
-            ctx = new AudioCtx();
-            if (ctx.state === 'suspended') void ctx.resume();
-            const analyser = ctx.createAnalyser();
-            analyser.fftSize = 256;
-            const stream = new MediaStream([mediaTrack]);
-            source = ctx.createMediaStreamSource(stream);
-            source.connect(analyser);
-            const data = new Uint8Array(analyser.frequencyBinCount);
-            const checkLevel = () => {
-              if (stopped || !ctx || mediaTrack.readyState !== 'live') {
-                setLocalSpeaking(false);
-                return;
-              }
-              analyser.getByteFrequencyData(data);
-              let sum = 0;
-              for (let i = 0; i < data.length; i++) sum += data[i];
-              const avg = sum / data.length;
-              setLocalSpeaking(avg > 12);
-              rafId = window.requestAnimationFrame(checkLevel);
-            };
+          const analyser = sharedAudioContext.createAnalyser();
+          analyser.fftSize = 256;
+          const stream = new MediaStream([mediaTrack]);
+          source = sharedAudioContext.createMediaStreamSource(stream);
+          source.connect(analyser);
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          const checkLevel = () => {
+            if (stopped || !sharedAudioContext || sharedAudioContext.state !== 'running' || mediaTrack.readyState !== 'live') {
+              setLocalSpeaking(false);
+              return;
+            }
+            analyser.getByteFrequencyData(data);
+            let sum = 0;
+            for (let i = 0; i < data.length; i++) sum += data[i];
+            const avg = sum / data.length;
+            setLocalSpeaking(avg > 12);
             rafId = window.requestAnimationFrame(checkLevel);
-            return;
-          }
+          };
+          rafId = window.requestAnimationFrame(checkLevel);
+          return;
         } catch {
-          // Ignore analyser errors on restricted devices
+          // LiveKit's IsSpeakingChanged / ActiveSpeakersChanged events remain active as fallback
         }
       }
       rafId = window.requestAnimationFrame(tick);
     };
 
-    const startTimer = window.setTimeout(tick, 350);
+    const startTimer = window.setTimeout(tick, 450);
     return () => {
       stopped = true;
       window.clearTimeout(startTimer);
       if (rafId) window.cancelAnimationFrame(rafId);
       source?.disconnect();
-      if (ctx) void ctx.close();
       setLocalSpeaking(false);
     };
   }, [enabled, isOnMicSeat, isMuted, voiceStatus, authUid]);

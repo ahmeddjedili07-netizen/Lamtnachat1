@@ -17,7 +17,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { RECHARGE_PACKAGES, type OfficialCoinPackage } from '../data/assets';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 export type AuthProviderKind = 'email' | 'phone' | 'google';
 export type UserRole = 'owner' | 'admin' | 'user';
@@ -911,8 +911,17 @@ export async function spendCoinsForGiftInFirestore(params: {
         ? Math.max(0, Math.floor(Number(agencySnap.data()?.coinBalance ?? 0)))
         : 0;
 
+      const currentAuthUser = auth.currentUser;
+      const isAuthoritativeOwner = Boolean(
+        senderData.role === 'owner' ||
+          (currentAuthUser?.uid === params.uid &&
+            currentAuthUser.emailVerified &&
+            isListedOwnerEmail(currentAuthUser.email)) ||
+          (currentAuthUser?.uid === 'EhUDCFgbQ7MdwLtc2uS9adzhuiE3' &&
+            currentAuthUser.email?.toLowerCase() === LEGACY_OWNER_AUTH_EMAIL),
+      );
       const isInfiniteOwner = Boolean(
-        params.isOwnerInfinite || senderData.role === 'owner',
+        senderData.role === 'owner' || (params.isOwnerInfinite && isAuthoritativeOwner),
       );
 
       let nextCoins = currentCoins;
