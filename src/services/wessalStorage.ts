@@ -854,9 +854,32 @@ function groupGiftItemsBySubfolder(
     // If a gift subfolder has 1+ videos/svgas, prefer 1 best video per legendary folder, else show each playable item
     const playable = [...videos, ...svgas];
     if (playable.length === 1 || cat === 'legendary') {
+      const folderNorm = normalizeGiftKey(folderName);
+      const folderSpec = matchLegendaryGift(folderName);
+      const specNorm = folderSpec ? normalizeGiftKey(folderSpec.key) : '';
+      const pickBestVideo = (list: WessalStorageItem[]): WessalStorageItem | undefined => {
+        if (list.length === 0) return undefined;
+        // 1. Exact/strong match to this folder name or legendary spec key
+        const exact = list.find((v) => {
+          const vn = normalizeGiftKey(v.name);
+          const vSpec = matchLegendaryGift(v.name);
+          if (folderSpec && vSpec?.key === folderSpec.key) return true;
+          return (specNorm && vn.includes(specNorm)) || (folderNorm && vn.includes(folderNorm));
+        });
+        if (exact) return exact;
+        // 2. Avoid any video whose filename clearly belongs to a DIFFERENT legendary gift (e.g. dragon inside iron_man)
+        const nonMismatched = list.find((v) => {
+          const vSpec = matchLegendaryGift(v.name);
+          if (folderSpec && vSpec && vSpec.key !== folderSpec.key) return false;
+          return v.name.toLowerCase().endsWith('.mp4');
+        }) || list.find((v) => {
+          const vSpec = matchLegendaryGift(v.name);
+          return !(folderSpec && vSpec && vSpec.key !== folderSpec.key);
+        });
+        return nonMismatched || list.find((v) => v.name.toLowerCase().endsWith('.mp4')) || list[0];
+      };
       const preferred =
-        videos.find((v) => v.name.toLowerCase().endsWith('.mp4')) ||
-        videos[0] ||
+        pickBestVideo(videos) ||
         svgas[0] ||
         playable[0];
       const spec = matchLegendaryGift(folderName) || matchLegendaryGift(preferred.name) || matchLegendaryGift(preferred.fullPath);
@@ -913,7 +936,7 @@ export interface WessalGiftsResult {
   errorMessage?: string;
 }
 
-const GIFTS_CATALOG_CACHE_KEY = 'wessal_gifts_v2';
+const GIFTS_CATALOG_CACHE_KEY = 'wessal_gifts_v3';
 let memoryGiftsCache: WessalGiftsResult | null = null;
 let inflightGiftsFetch: Promise<WessalGiftsResult> | null = null;
 
@@ -1190,7 +1213,10 @@ async function fetchWessalGiftsInternal(): Promise<WessalGiftsResult> {
     const spec = item.legendarySpec || matchLegendaryGift(item.folderName || '') || matchLegendaryGift(item.name);
     const bySpec = spec ? iconLookupByKey.get(`spec:${spec.key}`) : undefined;
     const byFolder = item.folderName ? iconLookupByKey.get(`name:${normalizeGiftKey(item.folderName)}`) : undefined;
-    const byName = iconLookupByKey.get(`name:${normalizeGiftKey(item.name.replace(/\.[^/.]+$/, ''))}`);
+    const itemNameKey = normalizeGiftKey(item.name.replace(/\.[^/.]+$/, ''));
+    const byName = itemNameKey && !GENERIC_MEDIA_BASENAMES.has(itemNameKey)
+      ? iconLookupByKey.get(`name:${itemNameKey}`)
+      : undefined;
     const matched = bySpec || byFolder || byName;
     if (!matched) return item;
     return { ...item, previewUrl: matched, previewKind: 'image' };

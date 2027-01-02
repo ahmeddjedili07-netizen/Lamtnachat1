@@ -59,7 +59,7 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
   onSelectUser,
 }) => {
   const [tab, setTab] = useState<'wealth' | 'charm'>('wealth');
-  const [period, setPeriod] = useState<RankingTimePeriod>('weekly');
+  const [period, setPeriod] = useState<RankingTimePeriod | 'all'>('weekly');
   const [extraUsers, setExtraUsers] = useState<SocialUser[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
@@ -110,7 +110,7 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
 
     for (const row of roomCredits) {
       if (row.diamondsAwarded <= 0) continue;
-      if (!isTimestampInRankingPeriod(row.createdAtMs, period, nowMs)) continue;
+      if (period !== 'all' && !isTimestampInRankingPeriod(row.createdAtMs, period, nowMs)) continue;
       const uid = tab === 'wealth' ? row.senderUid : row.recipientUid;
       const fallbackCandidate = tab === 'wealth' ? row.senderName : row.recipientName;
       if (!uid) continue;
@@ -223,6 +223,7 @@ export const RoomTrophyRankingModal: React.FC<RoomTrophyRankingModalProps> = ({
               { id: 'weekly', label: 'الأسبوعي' },
               { id: 'monthly', label: 'الشهري' },
               { id: 'lastMonth', label: 'الشهر الماضي' },
+              { id: 'all', label: 'الكل' },
             ] as const
           ).map((p) => {
             const active = period === p.id;

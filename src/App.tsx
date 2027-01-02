@@ -144,6 +144,7 @@ import { startGlobalAppPreSync } from './services/wessalStorage';
 import {
   getEquippedStoreLoadout,
   inventoryToLoadout,
+  isOwnedAssetActive,
   loadUserStoreInventory,
   subscribeUserStoreInventoryCloud,
   type EquippedStoreLoadout,
@@ -504,14 +505,33 @@ export default function App() {
     });
     const unsubStoreInv = subscribeUserStoreInventoryCloud(uid, (mergedInv) => {
       const nextEq = inventoryToLoadout(mergedInv);
-      setEquippedLoadout(nextEq);
-      lastRemoteLoadoutRef.current = {
-        frame: nextEq.frame?.url || '',
-        wave: nextEq.wave?.url || '',
-        entry: nextEq.entry?.url || '',
-        bubble: nextEq.bubble?.url || '',
-        banner: nextEq.banner?.url || '',
-      };
+      setEquippedLoadout((prev) => {
+        const pickSlot = (slot: 'frame' | 'wave' | 'entry' | 'bubble' | 'banner') => {
+          if (nextEq[slot]) return nextEq[slot];
+          // If cloud explicitly unequipped this slot (null), respect it unless user has a remote-only active item
+          if (mergedInv.equipped?.[slot] === null && prev[slot] && !prev[slot]?.fullPath.startsWith('firestore:')) {
+            return null;
+          }
+          if (prev[slot] && isOwnedAssetActive(prev[slot])) return prev[slot];
+          return null;
+        };
+        const merged: EquippedStoreLoadout = {
+          frame: pickSlot('frame'),
+          wave: pickSlot('wave'),
+          entry: pickSlot('entry'),
+          bubble: pickSlot('bubble'),
+          banner: pickSlot('banner'),
+          profileCard: nextEq.profileCard ?? prev.profileCard ?? null,
+        };
+        lastRemoteLoadoutRef.current = {
+          frame: merged.frame?.url || '',
+          wave: merged.wave?.url || '',
+          entry: merged.entry?.url || '',
+          bubble: merged.bubble?.url || '',
+          banner: merged.banner?.url || '',
+        };
+        return merged;
+      });
     });
     const unsubMyPublicProfile = subscribeOwnPublicProfile(uid, setMyOwnPublicProfileDoc);
     const unsubProfiles = subscribePublicProfiles(setPublicProfiles);

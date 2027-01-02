@@ -1209,7 +1209,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       playbackVisible = true;
       setCachedNonAlpha(url);
       if (video.videoWidth > 0 && video.videoHeight > 0) {
-        setIsPortraitFallback(video.videoWidth / video.videoHeight < 0.85);
+        setIsPortraitFallback(video.videoWidth / video.videoHeight <= 1.45);
       }
       setStatus('fallback');
       onLayoutDetectedRef.current?.(false);
@@ -1234,7 +1234,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       }
       setCanvasAspect(`${outW} / ${outH}`);
       // Keep portrait & near-square composited alpha gifts full-screen edge-to-edge (no black bars!)
-      setIsPortraitRgb(outW / outH <= 1.15);
+      setIsPortraitRgb(outW / outH <= 1.45);
       setStatus('canvas');
       onLayoutDetectedRef.current?.(true);
       onReadyRef.current?.();
@@ -1377,7 +1377,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     const handleVideoReady = () => {
       if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
-        setIsPortraitFallback(video.videoWidth / video.videoHeight <= 1.15);
+        setIsPortraitFallback(video.videoWidth / video.videoHeight <= 1.45);
       }
       if (video.paused || !playRequested) {
         attemptVideoPlay();
@@ -1564,8 +1564,8 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
           isFallbackVisible
             ? fullScreen
               ? isPortraitFallback
-                ? 'w-full h-full object-cover object-center block'
-                : 'w-full h-full object-contain object-center block'
+                ? 'absolute inset-0 w-full h-full object-cover object-center block'
+                : 'absolute inset-0 w-full h-full object-contain object-center block'
               : 'max-w-full max-h-full w-auto h-auto object-contain block'
             : 'absolute left-0 top-0 w-px h-px opacity-0 pointer-events-none'
         }
@@ -1578,8 +1578,8 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         className={`${
           fullScreen
             ? isPortraitRgb
-              ? 'w-full h-full object-cover object-center'
-              : 'w-full h-full object-contain object-center'
+              ? 'absolute inset-0 w-full h-full object-cover object-center'
+              : 'absolute inset-0 w-full h-full object-contain object-center'
             : 'max-w-full max-h-full w-auto h-auto object-contain'
         } block transition-opacity duration-100 ${
           status === 'canvas' ? 'opacity-100' : 'opacity-0 pointer-events-none absolute inset-0'

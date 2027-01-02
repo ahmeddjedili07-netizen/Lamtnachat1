@@ -136,6 +136,7 @@ import {
 import { GiftVideoThumbnail } from '../components/GiftVideoThumbnail';
 import {
   ALWAYS_CUSTOM_LEGENDARY_KEYS,
+  getLegendaryGiftImageUrl,
   LegendaryGiftIcon,
 } from '../components/LegendaryGiftIcon';
 import { VoiceWaveRing } from '../components/VoiceWaveRing';
@@ -847,7 +848,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
         if (hasResolvedMsg) {
           for (const msg of incoming) {
             const tsMs = msg.createdAt?.toMillis?.();
-            const isMyFreshJoin = msg.type === 'join' && msg.senderUid === profile.id;
+            const isMyFreshJoin =
+              msg.type === 'join' &&
+              msg.senderUid === profile.id &&
+              (typeof tsMs !== 'number' || tsMs >= roomEnteredAtMsRef.current - 5_000);
             if (!isMyFreshJoin && typeof tsMs === 'number') {
               preExistingMsgIdsRef.current.add(msg.id);
             }
@@ -1279,7 +1283,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       .filter((m) => {
         if (preExistingMsgIdsRef.current.has(m.id)) return false;
         const tsMs = m.createdAt?.toMillis?.();
-        const isMyFreshJoin = m.type === 'join' && m.senderUid === profile.id;
+        const isMyFreshJoin =
+          m.type === 'join' &&
+          m.senderUid === profile.id &&
+          (typeof tsMs !== 'number' || tsMs >= roomEnteredAtMsRef.current - 5_000);
         // Hide historical resolved messages before the initial baseline snapshot finishes
         if (!initialMsgSnapshotDoneRef.current && !isMyFreshJoin && typeof tsMs === 'number') {
           return false;
@@ -1317,9 +1324,22 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
     const localGifts = messages.filter(
       (m) => m.kind === 'gift' && !syncedGiftSigs.has(`${m.senderUid || ''}|${m.text}`),
     );
-    const combined = [...synced, ...localGifts].sort(
+    const sorted = [...synced, ...localGifts].sort(
       (a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0),
     );
+    // Keep strictly the SINGLE latest join notice per user so re-entering never spams "دخل دخل دخل"
+    const latestJoinIndexByUser = new Map<string, number>();
+    sorted.forEach((msg, idx) => {
+      if (msg.kind === 'join') {
+        const key = msg.senderUid || msg.sender;
+        latestJoinIndexByUser.set(key, idx);
+      }
+    });
+    const combined = sorted.filter((msg, idx) => {
+      if (msg.kind !== 'join') return true;
+      const key = msg.senderUid || msg.sender;
+      return latestJoinIndexByUser.get(key) === idx;
+    });
     return [...welcome, ...combined];
   }, [
     isFirestoreRoom,
@@ -2545,7 +2565,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       {activeGift && (
         <div
           key={activeGift.key}
-          className="fixed inset-0 z-[70] pointer-events-none flex items-center justify-center"
+          className="absolute inset-0 w-full h-full z-[70] pointer-events-none flex items-center justify-center overflow-hidden"
         >
           {activeGift.videoUrl ? (
             <div className="absolute inset-0 w-full h-full overflow-hidden">
@@ -2642,7 +2662,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
         giftId={comboSession?.gift.id ?? ''}
         giftName={comboSession?.gift.name ?? ''}
         giftKind={comboSession?.gift.kind ?? 'lucky'}
-        giftPreviewUrl={comboSession?.gift.previewUrl || comboSession?.gift.url}
+        giftPreviewUrl={
+          comboSession?.gift.previewUrl ||
+          (comboSession?.gift.kind === 'image' ? comboSession.gift.url : undefined)
+        }
+        legendaryKey={comboSession?.gift.legendaryKey}
         senderName={profile.name}
         costPerTap={comboSession?.totalCoinsPerTap ?? 0}
         soundEnabled={roomState.giftSounds}
@@ -2909,12 +2933,12 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
                       {/* Equipped Animated Voice Wave pulsing smoothly around exact Mic Edge & Avatar */}
                       {seatWaveUrl && (
                         <div
-                          className={`pointer-events-none absolute -inset-[36%] z-0 transition-all duration-300 ${
+                          className={`pointer-events-none absolute -inset-[44%] z-[5] transition-all duration-300 ${
                             occ.muted
-                              ? 'opacity-45'
+                              ? 'opacity-50'
                               : isSpeakingNow
                                 ? 'opacity-100 scale-110'
-                                : 'opacity-90'
+                                : 'opacity-95'
                           }`}
                         >
                           <VoiceWaveRing
@@ -4232,6 +4256,10 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
                         (matchedSpec?.key && pricingConfig?.legendaryGifts?.[matchedSpec.key]) ||
                         matchedSpec?.defaultCoins ||
                         35000;
+                      const forceCustomIcon = Boolean(
+                        matchedSpec?.key && ALWAYS_CUSTOM_LEGENDARY_KEYS.has(matchedSpec.key),
+                      );
+                      const useStaticPreview = Boolean(item.previewUrl) && !forceCustomIcon;
                       const payload: SelectableGift = {
                         id: item.fullPath,
                         name: label,
@@ -4239,15 +4267,13 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
                         unitPrice,
                         kind: item.kind === 'video' ? 'video' : item.kind === 'svga' ? 'svga' : 'image',
                         url: item.url,
-                        previewUrl: item.previewUrl,
+                        previewUrl: forceCustomIcon
+                          ? getLegendaryGiftImageUrl(matchedSpec?.key)
+                          : item.previewUrl,
                         audioUrl: item.audioUrl,
                         legendaryKey: matchedSpec?.key,
                       };
                       const isSelected = selectedGift?.id === payload.id;
-                      const forceCustomIcon = Boolean(
-                        matchedSpec?.key && ALWAYS_CUSTOM_LEGENDARY_KEYS.has(matchedSpec.key),
-                      );
-                      const useStaticPreview = Boolean(item.previewUrl) && !forceCustomIcon;
                       return (
                         <button
                           key={item.fullPath}

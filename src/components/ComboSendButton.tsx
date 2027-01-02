@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 import { LuckyGiftArtwork } from './LuckyGiftArtwork';
+import { LegendaryGiftIcon } from './LegendaryGiftIcon';
 
 export const COMBO_BUTTON_IMAGE =
   '/assets/aistudio/C52BB0C7-C5D0-4F10-8FA6-75BA13FCC442_7e90bfd6.png';
@@ -15,6 +16,7 @@ interface ComboSendButtonProps {
   giftName: string;
   giftKind: 'vector' | 'video' | 'svga' | 'image' | 'lucky';
   giftPreviewUrl?: string;
+  legendaryKey?: string;
   senderName: string;
   costPerTap: number;
   durationMs?: number;
@@ -90,6 +92,7 @@ export const ComboSendButton: React.FC<ComboSendButtonProps> = ({
   giftName,
   giftKind,
   giftPreviewUrl,
+  legendaryKey,
   senderName,
   costPerTap,
   durationMs = COMBO_WINDOW_MS,
@@ -159,7 +162,9 @@ export const ComboSendButton: React.FC<ComboSendButtonProps> = ({
           </div>
           {giftKind === 'lucky' ? (
             <LuckyGiftArtwork giftId={giftId} className="w-8 h-8 shrink-0" alt={giftName} />
-          ) : giftPreviewUrl ? (
+          ) : legendaryKey ? (
+            <LegendaryGiftIcon giftKey={legendaryKey} alt={giftName} className="w-8 h-8 rounded-lg shrink-0" />
+          ) : giftPreviewUrl && !/\.(mp4|m4v|webm|mov|svga)(\?|$)/i.test(giftPreviewUrl) ? (
             <img
               src={giftPreviewUrl}
               alt={giftName}
