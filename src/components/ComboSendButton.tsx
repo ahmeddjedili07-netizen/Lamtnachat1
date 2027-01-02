@@ -139,7 +139,7 @@ export const ComboSendButton: React.FC<ComboSendButtonProps> = ({
       {/* Live Floating Combo Counter Banner (RIGHT side above COMBO button) */}
       <div
         key={`banner-${tapTick}`}
-        className="fixed right-3 bottom-[180px] z-[65] pointer-events-none flex items-center gap-2"
+        className="fixed right-3 bottom-[198px] z-[82] pointer-events-none flex items-center gap-2"
         style={{ animation: 'comboBannerPop 260ms cubic-bezier(0.22, 1, 0.36, 1)' }}
       >
         <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-gradient-to-l from-[#321254]/92 via-[#200B38]/92 to-[#120522]/92 border border-[#FFD700]/55 shadow-[0_0_20px_rgba(168,85,247,0.45)] backdrop-blur-sm">
@@ -171,7 +171,7 @@ export const ComboSendButton: React.FC<ComboSendButtonProps> = ({
       </div>
 
       {/* Floating Winged COMBO Rapid-Tap Button (RIGHT side, exact uploaded transparent asset) */}
-      <div className="fixed right-3 bottom-[70px] z-[66] flex flex-col items-center select-none">
+      <div className="fixed right-3 bottom-[88px] z-[82] flex flex-col items-center select-none">
         <button
           type="button"
           onPointerDown={(e) => {

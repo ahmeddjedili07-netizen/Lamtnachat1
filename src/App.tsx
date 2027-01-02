@@ -897,6 +897,7 @@ export default function App() {
     activeSpeakerIds: sharedActiveSpeakerIds,
     audioPlaybackBlocked: sharedAudioBlocked,
     unlockAudio: sharedUnlockAudio,
+    retryVoice: sharedRetryVoice,
     disconnectVoice: sharedDisconnectVoice,
   } = useLiveKitVoiceRoom({
     roomId: joinedRoomId || '',
@@ -2813,6 +2814,7 @@ export default function App() {
             onSharedMutedChange={activeId === joinedRoomId ? setMyJoinedRoomMuted : undefined}
             sharedActiveSpeakerIds={activeId === joinedRoomId ? sharedActiveSpeakerIds : undefined}
             sharedUnlockAudio={activeId === joinedRoomId ? sharedUnlockAudio : undefined}
+            sharedRetryVoice={activeId === joinedRoomId ? sharedRetryVoice : undefined}
             sharedDisconnectVoice={activeId === joinedRoomId ? sharedDisconnectVoice : undefined}
             sharedVoiceStatus={activeId === joinedRoomId ? sharedVoiceStatus : undefined}
             sharedAudioBlocked={activeId === joinedRoomId ? sharedAudioBlocked : undefined}

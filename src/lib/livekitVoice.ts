@@ -103,6 +103,7 @@ export function useLiveKitVoiceRoom({
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [authUid, setAuthUid] = useState<string>(() => auth.currentUser?.uid ?? '');
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -196,6 +197,11 @@ export function useLiveKitVoiceRoom({
     track.detach().forEach((el) => el.remove());
   }, []);
 
+  const retryVoice = useCallback(() => {
+    configWarningShownRef.current = false;
+    setRetryNonce((n) => n + 1);
+  }, []);
+
   const unlockAudio = useCallback(async () => {
     await unlockGlobalAudio();
     const room = roomRef.current;
@@ -268,59 +274,81 @@ export function useLiveKitVoiceRoom({
         return;
       }
 
-      let payload: LiveKitTokenResponse;
+      let payload: LiveKitTokenResponse = {};
       let resolvedWsUrl = '';
-      const controller = new AbortController();
-      const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
-      try {
-        const resp = await fetch(apiUrl('/api/livekit/token'), {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${idToken}`,
-          },
-          body: JSON.stringify({
-            roomId,
-            participantName: displayNameRef.current,
-          }),
-          signal: controller.signal,
-        });
-        const text = await resp.text();
+      const primaryEndpoint = apiUrl('/api/livekit/token');
+      const fallbackEndpoint = 'https://135-126-204-236.sslip.io/api/livekit/token';
+      const endpointsToTry =
+        primaryEndpoint === fallbackEndpoint
+          ? [primaryEndpoint]
+          : [primaryEndpoint, fallbackEndpoint];
+
+      let lastErrMsg = '';
+      let fetchedOk = false;
+
+      for (let i = 0; i < endpointsToTry.length; i++) {
+        const endpoint = endpointsToTry[i];
+        const isCrossOrigin = /^https?:\/\//i.test(endpoint);
+        const controller = new AbortController();
+        const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
         try {
-          payload = (text ? JSON.parse(text) : {}) as LiveKitTokenResponse;
-        } catch {
-          payload = { ok: false, error: `استجابة غير صالحة من خادم الصوت (${resp.status})` };
-        }
-        resolvedWsUrl = normalizeLiveKitWsUrl(payload.wsUrl || payload.url);
-        if (!resp.ok || payload.ok === false || !payload.token || !resolvedWsUrl) {
-          if (!cancelled) {
-            setVoiceStatus('error');
-            if (!configWarningShownRef.current) {
-              configWarningShownRef.current = true;
-              notifyRef.current?.(
-                payload.error ||
-                  `تعذر الاتصال بخادم التوكين الصوتي (${resp.status}) — تأكد من تشغيل سيرفر الصوت`,
-              );
-            }
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            credentials: isCrossOrigin ? 'omit' : 'same-origin',
+            redirect: 'manual',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              roomId,
+              participantName: displayNameRef.current,
+            }),
+            signal: controller.signal,
+          });
+          if (resp.type === 'opaqueredirect' || (resp.status >= 300 && resp.status < 400)) {
+            lastErrMsg = 'إطار المعاينة يمنع طلب الصوت المباشر — جرّب فتح التطبيق المثبّت (APK) أو رابط الموقع مباشرة';
+            continue;
           }
-          return;
+          const text = await resp.text();
+          try {
+            payload = (text ? JSON.parse(text) : {}) as LiveKitTokenResponse;
+          } catch {
+            payload = { ok: false, error: `استجابة غير صالحة من خادم الصوت (${resp.status})` };
+          }
+          resolvedWsUrl = normalizeLiveKitWsUrl(payload.wsUrl || payload.url);
+          if (resp.ok && payload.ok !== false && payload.token && resolvedWsUrl) {
+            fetchedOk = true;
+            break;
+          }
+          lastErrMsg =
+            payload.error ||
+            `تعذر الاتصال بخادم التوكين الصوتي (${resp.status})`;
+          // Do not mask explicit 401/400/503 JSON errors by silently ignoring them on primary
+          if (resp.status === 401 || resp.status === 400) {
+            break;
+          }
+        } catch (fetchErr) {
+          const aborted = fetchErr instanceof Error && fetchErr.name === 'AbortError';
+          lastErrMsg = aborted
+            ? 'انتهت مهلة الاتصال بخادم الصوت المباشر'
+            : isCrossOrigin
+              ? 'تعذر الوصول إلى خادم الصوت (تحقق من CORS أو اتصال الإنترنت)'
+              : 'تعذر الوصول إلى خادم الصوت داخل المعاينة';
+        } finally {
+          window.clearTimeout(timeoutId);
         }
-      } catch (fetchErr) {
+      }
+
+      if (!fetchedOk) {
         if (!cancelled) {
           setVoiceStatus('error');
           if (!configWarningShownRef.current) {
             configWarningShownRef.current = true;
-            const aborted = fetchErr instanceof Error && fetchErr.name === 'AbortError';
-            notifyRef.current?.(
-              aborted
-                ? 'انتهت مهلة الاتصال بخادم الصوت المباشر'
-                : 'تعذر الوصول إلى خادم الصوت المباشر (https://135-126-204-236.sslip.io)',
-            );
+            notifyRef.current?.(lastErrMsg || 'تعذر الاتصال بخادم الصوت المباشر');
           }
         }
         return;
-      } finally {
-        window.clearTimeout(timeoutId);
       }
 
       if (cancelled) return;
@@ -416,7 +444,7 @@ export function useLiveKitVoiceRoom({
       });
 
       try {
-        await room.connect(resolvedWsUrl, payload.token, {
+        await room.connect(resolvedWsUrl, payload.token ?? '', {
           autoSubscribe: true,
         });
         if (cancelled) {
@@ -479,7 +507,7 @@ export function useLiveKitVoiceRoom({
       setActiveSpeakerIds(new Set());
       setAudioPlaybackBlocked(false);
     };
-  }, [enabled, roomId, authUid, attachRemoteAudioTrack, detachRemoteAudioTrack, disconnectVoice, resumeAllAttachedAudio]);
+  }, [enabled, roomId, authUid, retryNonce, attachRemoteAudioTrack, detachRemoteAudioTrack, disconnectVoice, resumeAllAttachedAudio]);
 
   // Silently unlock audio playback on any touch/tap/click while in a voice room (no nagging prompt)
   useEffect(() => {
@@ -623,6 +651,7 @@ export function useLiveKitVoiceRoom({
     activeSpeakerIds: mergedSpeakerIds,
     audioPlaybackBlocked,
     unlockAudio,
+    retryVoice,
     disconnectVoice,
   };
 }

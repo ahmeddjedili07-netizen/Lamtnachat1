@@ -308,10 +308,10 @@ function measureRegionStats(
  *   opaque white/marble full-screen portrait videos like Legendary Lion!
  * - Is genuinely grayscale (almost zero colorful pixels with sat > 28)
  */
-function isTrueAlphaMatte(stats: RegionStats, maxAvgSat = 9.0, maxHighSatRatio = 0.03): boolean {
+function isTrueAlphaMatte(stats: RegionStats, maxAvgSat = 11.0, maxHighSatRatio = 0.05): boolean {
   return (
-    stats.brightRatio > 0.015 &&
-    stats.darkRatio > 0.02 &&
+    stats.brightRatio > 0.008 &&
+    stats.darkRatio > 0.01 &&
     stats.avgSat < maxAvgSat &&
     stats.highSatRatio < maxHighSatRatio
   );
@@ -526,9 +526,9 @@ export function detectPackedAlphaLayout(
       if (
         !leftThirdHalfPad &&
         !rightThirdHalfPad &&
-        isTrueAlphaMatte(midLeft, 5.5, 0.025) &&
+        isTrueAlphaMatte(midLeft, 10.5, 0.05) &&
         midRight.avgSat > 4.0 &&
-        (midRight.avgSat >= midLeft.avgSat * 2.0 || midSeam > 18)
+        (midRight.avgSat >= Math.max(midLeft.avgSat * 2.0, midLeft.avgSat + 3.5) || midSeam > 16)
       ) {
         const halfAlpha = checkBottomBlackPadding(0, nearMid);
         return {
@@ -546,9 +546,9 @@ export function detectPackedAlphaLayout(
       if (
         !leftThirdHalfPad &&
         !rightThirdHalfPad &&
-        isTrueAlphaMatte(midRight, 5.5, 0.025) &&
+        isTrueAlphaMatte(midRight, 10.5, 0.05) &&
         midLeft.avgSat > 4.0 &&
-        (midLeft.avgSat >= midRight.avgSat * 2.0 || midSeam > 18)
+        (midLeft.avgSat >= Math.max(midRight.avgSat * 2.0, midRight.avgSat + 3.5) || midSeam > 16)
       ) {
         const halfAlpha = checkBottomBlackPadding(nearMid, w);
         return {
@@ -770,16 +770,23 @@ function isClearlyNonAlphaFrame(data: Uint8ClampedArray, w: number, h: number): 
   const midX = Math.floor(w / 2);
   const leftStats = measureRegionStats(data, w, 4, 4, midX - 4, h - 4, 5);
   const rightStats = measureRegionStats(data, w, midX + 4, 4, w - 4, h - 4, 5);
+  // Strict guard: never treat a side-by-side grayscale matte + color RGB video as non-alpha
+  if (
+    (leftStats.avgSat < 12 && rightStats.avgSat > 12) ||
+    (rightStats.avgSat < 12 && leftStats.avgSat > 12)
+  ) {
+    return false;
+  }
   const bothSidesColorful =
-    leftStats.avgSat > 11 &&
-    rightStats.avgSat > 11 &&
-    leftStats.highSatRatio > 0.08 &&
-    rightStats.highSatRatio > 0.08;
+    leftStats.avgSat > 12 &&
+    rightStats.avgSat > 12 &&
+    leftStats.highSatRatio > 0.10 &&
+    rightStats.highSatRatio > 0.10;
   const bothVertColorful =
-    topStats.avgSat > 11 &&
-    botStats.avgSat > 11 &&
-    topStats.highSatRatio > 0.08 &&
-    botStats.highSatRatio > 0.08;
+    topStats.avgSat > 12 &&
+    botStats.avgSat > 12 &&
+    topStats.highSatRatio > 0.10 &&
+    botStats.highSatRatio > 0.10;
   return bothSidesColorful && bothVertColorful;
 }
 
@@ -987,9 +994,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     let companionFailed = false;
     let playRequested = false;
     let startedSrc = false;
-    let corsRemoved = false;
     let cacheWaitTimer = 0;
-    let readyFallbackTimer = 0;
     let glState: WebGLRendererState | null = initWebGLAlphaRenderer(outCanvas);
     let ctx2d: CanvasRenderingContext2D | null = null;
     if (!glState) {
@@ -1228,7 +1233,8 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         alphaCanvas.height = outH;
       }
       setCanvasAspect(`${outW} / ${outH}`);
-      setIsPortraitRgb(outW / outH < 0.78);
+      // Keep portrait & near-square composited alpha gifts full-screen edge-to-edge (no black bars!)
+      setIsPortraitRgb(outW / outH <= 1.15);
       setStatus('canvas');
       onLayoutDetectedRef.current?.(true);
       onReadyRef.current?.();
@@ -1273,14 +1279,6 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       if (cancelled) return;
 
       if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0 && srcCtx) {
-        // If CORS attribute had to be removed for iOS Safari playback, skip canvas pixel read
-        if (corsRemoved) {
-          if (layout === undefined) {
-            enterNonAlphaFullScreen(true);
-          }
-          return;
-        }
-
         // Fast path: check session cache first (0ms detection!)
         if (layout === undefined) {
           if (isCachedNonAlpha(url)) {
@@ -1335,15 +1333,21 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
                   }
                 }
               }
-              // Confirm non-alpha within ~2-3 bright frames so playback starts immediately without dropping fade-in VAP frames
-              if (nonAlphaVotes >= 3 || activeChecks >= 14) {
+              // Confirm non-alpha strictly from genuine colorful both-sides frames — never dump a fade-in alpha gift as raw split video
+              if (nonAlphaVotes >= 4 || (activeChecks >= 36 && nonAlphaVotes >= 2)) {
                 enterNonAlphaFullScreen(true);
                 return;
               }
             }
           } catch {
-            // If direct canvas read is blocked, switch immediately to native <video> playback
-            enterNonAlphaFullScreen(true);
+            // Do not permanently cache as non-alpha if canvas read threw transiently
+            if (layout === undefined) {
+              layout = null;
+              playbackVisible = true;
+              setStatus('fallback');
+              onReadyRef.current?.();
+              activateVisibleAudioSync(true);
+            }
             return;
           }
         }
@@ -1373,10 +1377,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     const handleVideoReady = () => {
       if (cancelled) return;
       if (video.videoWidth > 0 && video.videoHeight > 0) {
-        setIsPortraitFallback(video.videoWidth / video.videoHeight < 0.85);
-      }
-      if (corsRemoved && layout === undefined) {
-        enterNonAlphaFullScreen(true);
+        setIsPortraitFallback(video.videoWidth / video.videoHeight <= 1.15);
       }
       if (video.paused || !playRequested) {
         attemptVideoPlay();
@@ -1434,11 +1435,11 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       if (cancelled) return;
       if (retryCount === 0) {
         retryCount++;
-        // First retry: direct URL without crossOrigin (fixes iOS Safari / iframe CORS video failures)
-        corsRemoved = true;
-        video.removeAttribute('crossorigin');
-        video.crossOrigin = null;
-        video.src = url;
+        // Retry with CORS enabled against the direct Firebase Storage URL (supports Access-Control-Allow-Origin: *)
+        // so WebGL alpha compositing still hides the white/black matte completely!
+        const nextSrc = video.src !== url ? url : proxiedUrl;
+        video.crossOrigin = 'anonymous';
+        video.src = nextSrc;
         video.load();
         attemptVideoPlay();
         return;
@@ -1448,11 +1449,13 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         const retrySrc = proxiedUrl.includes('?')
           ? `${proxiedUrl}&r=1`
           : `${proxiedUrl}?r=1`;
+        video.crossOrigin = 'anonymous';
         video.src = retrySrc;
         video.load();
         attemptVideoPlay();
         return;
       }
+      // Show clean fallbackImageUrl rather than ever exposing a raw side-by-side alpha matte video
       setStatus('error');
     };
 
@@ -1476,13 +1479,6 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       // CRITICAL FOR iOS SAFARI: Invoke video.play() immediately instead of waiting for loadeddata/canplay!
       attemptVideoPlay();
       rafId = requestAnimationFrame(renderLoop);
-      // Safety net: if layout detection stalls on mobile Safari even though video frames are ready,
-      // promote directly to visible native <video> playback instead of leaving the screen blank.
-      readyFallbackTimer = window.setTimeout(() => {
-        if (!cancelled && layout === undefined && video.readyState >= 2 && video.videoWidth > 0) {
-          enterNonAlphaFullScreen(true);
-        }
-      }, 450);
     };
 
     const hotVideo = getHotMediaUrl(url);
@@ -1493,7 +1489,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         if (!cancelled && !startedSrc) {
           startWithSrc(proxiedUrl);
         }
-      }, 650);
+      }, 900);
       void resolveEncryptedOrStreamUrl(url, proxiedUrl, 'video/mp4', true).then((res) => {
         if (cancelled || startedSrc) return;
         startWithSrc(res.url);
@@ -1503,7 +1499,6 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     return () => {
       cancelled = true;
       window.clearTimeout(cacheWaitTimer);
-      window.clearTimeout(readyFallbackTimer);
       if (fullScreen) {
         setGiftPlaybackBusy(false);
       }

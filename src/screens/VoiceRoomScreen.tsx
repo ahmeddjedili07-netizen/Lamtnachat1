@@ -280,6 +280,7 @@ interface VoiceRoomProps {
   onSharedMutedChange?: (muted: boolean) => void;
   sharedActiveSpeakerIds?: Set<string>;
   sharedUnlockAudio?: () => Promise<void>;
+  sharedRetryVoice?: () => void;
   sharedDisconnectVoice?: () => Promise<void>;
   sharedVoiceStatus?: string;
   sharedAudioBlocked?: boolean;
@@ -332,6 +333,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   onSharedMutedChange,
   sharedActiveSpeakerIds,
   sharedUnlockAudio,
+  sharedRetryVoice,
   sharedDisconnectVoice,
   sharedVoiceStatus,
   sharedAudioBlocked,
@@ -1182,6 +1184,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   });
   const activeSpeakerIds = hasSharedVoice ? sharedActiveSpeakerIds : localVoice.activeSpeakerIds;
   const unlockAudio = sharedUnlockAudio ?? localVoice.unlockAudio;
+  const retryVoice = sharedRetryVoice ?? localVoice.retryVoice;
   const disconnectVoice = sharedDisconnectVoice ?? localVoice.disconnectVoice;
   const effectiveVoiceStatus = hasSharedVoice ? sharedVoiceStatus : localVoice.voiceStatus;
   const effectiveAudioBlocked = Boolean(hasSharedVoice ? sharedAudioBlocked : localVoice.audioPlaybackBlocked);
@@ -2371,7 +2374,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   );
 
   return (
-    <div className="relative isolate h-[100dvh] sm:h-full max-h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-[#120624]">
+    <div className="fixed inset-0 sm:relative sm:h-full max-h-[100dvh] w-full max-w-full overflow-hidden flex flex-col bg-[#120624]">
       <input
         ref={roomCoverInputRef}
         type="file"
@@ -2596,9 +2599,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
             <X className="w-4 h-4" />
           </button>
 
-          {/* Compact bottom banner floating over the full-screen video (never a bubble hiding the gift!) */}
-          <div className="pointer-events-auto fixed bottom-6 inset-x-0 z-[80] flex justify-center px-4">
-            <div className="flex items-center gap-2.5 px-4 py-2 rounded-full bg-black/60 backdrop-blur-md border border-[#FFD700]/65 shadow-[0_0_24px_rgba(255,215,0,0.35)] max-w-[92vw]">
+          {/* Compact bottom banner floating cleanly over the lower edge without colliding with COMBO */}
+          <div className="pointer-events-auto fixed bottom-3 inset-x-0 z-[80] flex justify-center px-3">
+            <div className="flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-black/65 backdrop-blur-md border border-[#FFD700]/65 shadow-[0_0_24px_rgba(255,215,0,0.35)] max-w-[92vw]">
               {activeGift.senderAvatar && (
                 <AvatarCircle
                   src={activeGift.senderAvatar}
@@ -2689,7 +2692,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       )}
 
       {/* Room Top Bar */}
-      <header className="relative z-20 max-w-4xl w-full mx-auto px-2.5 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+      <header className="relative z-20 max-w-4xl w-full mx-auto px-2.5 sm:px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-2 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <AvatarCircle
             src={roomState.roomCover || APP_IMAGES.roomFriends}
@@ -2802,13 +2805,13 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
             <button
               type="button"
               onClick={() => {
-                void unlockAudio();
+                retryVoice();
                 onToast('جاري إعادة محاولة الاتصال بالصوت...');
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/85 hover:bg-rose-500 border border-rose-300/60 text-[10.5px] font-extrabold text-white cursor-pointer"
             >
               <MicOff className="w-3 h-3 shrink-0" />
-              <span>تعذر اتصال الصوت</span>
+              <span>إعادة اتصال الصوت</span>
             </button>
           )}
         </div>
