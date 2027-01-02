@@ -1328,12 +1328,6 @@ const WESSAL_MEDIA_PREFIX =
   'https://firebasestorage.googleapis.com/v0/b/wisallive-ee1d3.firebasestorage.app/o/';
 
 function toProxyMediaUrl(rawUrl: string): string {
-  if (rawUrl.startsWith(WESSAL_MEDIA_PREFIX)) {
-    return resolveStorageProxyOrDirect(
-      `/api/storage-media?url=${encodeURIComponent(rawUrl)}`,
-      rawUrl,
-    );
-  }
   return rawUrl;
 }
 

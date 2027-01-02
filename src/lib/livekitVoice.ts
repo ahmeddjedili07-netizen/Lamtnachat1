@@ -99,11 +99,13 @@ export function useLiveKitVoiceRoom({
   const micPublishingRef = useRef<boolean | null>(null);
 
   const [voiceStatus, setVoiceStatus] = useState<LiveKitVoiceStatus>('idle');
+  const [micError, setMicError] = useState<'denied' | 'not_found' | 'other' | null>(null);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [authUid, setAuthUid] = useState<string>(() => auth.currentUser?.uid ?? '');
   const [retryNonce, setRetryNonce] = useState(0);
+  const [micRetryNonce, setMicRetryNonce] = useState(0);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -242,6 +244,7 @@ export function useLiveKitVoiceRoom({
     }
     setActiveSpeakerIds(new Set());
     setAudioPlaybackBlocked(false);
+    setMicError(null);
     setVoiceStatus('idle');
   }, []);
 
@@ -527,12 +530,98 @@ export function useLiveKitVoiceRoom({
     };
   }, [enabled, roomId, unlockAudio]);
 
+  // Gesture-safe direct microphone activation (essential for iOS Safari / preview iframes)
+  const enableMic = useCallback(async (): Promise<boolean> => {
+    await unlockGlobalAudio();
+    const room = roomRef.current;
+    if (!room || voiceStatus !== 'connected') {
+      if (voiceStatus === 'error' || voiceStatus === 'idle') {
+        retryVoice();
+      }
+      return false;
+    }
+
+    micPublishingRef.current = true;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(true);
+      setMicError(null);
+      try {
+        await room.startAudio();
+        await resumeAllAttachedAudio();
+        setAudioPlaybackBlocked(!room.canPlaybackAudio);
+      } catch {
+        // Ignore playback unlock failure here; audio sink handles fallback
+      }
+      return true;
+    } catch (err) {
+      micPublishingRef.current = false;
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setMicError('denied');
+        notifyRef.current?.(
+          'تم منع الميكروفون — اسمح بالصلاحية من إعدادات المتصفح أو افتح التطبيق المثبّت (APK) / رابط الموقع مباشرة',
+        );
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        setMicError('not_found');
+        notifyRef.current?.('لم يتم العثور على ميكروفون متصل بجهازك');
+      } else {
+        setMicError('other');
+        notifyRef.current?.('تعذر تشغيل الميكروفون — تأكد من إعدادات الصوت في جهازك');
+      }
+      return false;
+    }
+  }, [voiceStatus, retryVoice, resumeAllAttachedAudio]);
+
+  // Auto-retry microphone publication once browser permission becomes granted or page regains focus
+  useEffect(() => {
+    if (!enabled || !isOnMicSeat || isMuted || voiceStatus !== 'connected') return;
+
+    let permStatus: PermissionStatus | null = null;
+    const handlePermChange = () => {
+      if (permStatus?.state === 'granted') {
+        micPublishingRef.current = null;
+        setMicError(null);
+        setMicRetryNonce((n) => n + 1);
+      }
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      void navigator.permissions
+        .query({ name: 'microphone' as PermissionName })
+        .then((status) => {
+          permStatus = status;
+          status.addEventListener('change', handlePermChange);
+        })
+        .catch(() => {
+          // Safari older versions throw on 'microphone' query
+        });
+    }
+
+    const handleResume = () => {
+      if (document.visibilityState === 'visible' && micError === 'denied') {
+        micPublishingRef.current = null;
+        setMicRetryNonce((n) => n + 1);
+      }
+    };
+    window.addEventListener('focus', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
+    return () => {
+      permStatus?.removeEventListener('change', handlePermChange);
+      window.removeEventListener('focus', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+    };
+  }, [enabled, isOnMicSeat, isMuted, voiceStatus, micError]);
+
   // Sync live microphone publishing strictly with mic seat occupancy & mute state
   useEffect(() => {
     const room = roomRef.current;
     if (!room || voiceStatus !== 'connected') return;
 
     const shouldPublishMic = isOnMicSeat && !isMuted;
+    if (!shouldPublishMic) {
+      setMicError(null);
+    }
     if (micPublishingRef.current === shouldPublishMic) return;
     micPublishingRef.current = shouldPublishMic;
 
@@ -544,7 +633,8 @@ export function useLiveKitVoiceRoom({
           await unlockGlobalAudio();
         }
         await room.localParticipant.setMicrophoneEnabled(shouldPublishMic);
-        if (shouldPublishMic && !aborted) {
+        if (!aborted && shouldPublishMic) {
+          setMicError(null);
           void room
             .startAudio()
             .then(async () => {
@@ -558,10 +648,15 @@ export function useLiveKitVoiceRoom({
         if (aborted || !shouldPublishMic) return;
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          notifyRef.current?.('يرجى السماح بصلاحية الميكروفون من المتصفح للتحدث على المايك');
+          setMicError('denied');
+          notifyRef.current?.(
+            'يرجى السماح بصلاحية الميكروفون ثم الضغط على «اضغط لتفعيل المايك»',
+          );
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+          setMicError('not_found');
           notifyRef.current?.('لم يتم العثور على ميكروفون متصل بجهازك');
         } else {
+          setMicError('other');
           notifyRef.current?.('تعذر تشغيل الميكروفون — تأكد من إعدادات الصوت في جهازك');
         }
       }
@@ -572,7 +667,7 @@ export function useLiveKitVoiceRoom({
     return () => {
       aborted = true;
     };
-  }, [voiceStatus, isOnMicSeat, isMuted, resumeAllAttachedAudio]);
+  }, [voiceStatus, isOnMicSeat, isMuted, micRetryNonce, resumeAllAttachedAudio]);
 
   // Instant local voice activity meter using the live published mic track.
   // Reuses sharedAudioContext so we NEVER create a second AudioContext that disrupts iOS Safari WebRTC audio routing.
@@ -616,7 +711,7 @@ export function useLiveKitVoiceRoom({
             let sum = 0;
             for (let i = 0; i < data.length; i++) sum += data[i];
             const avg = sum / data.length;
-            setLocalSpeaking(avg > 12);
+            setLocalSpeaking(avg > 8);
             rafId = window.requestAnimationFrame(checkLevel);
           };
           rafId = window.requestAnimationFrame(checkLevel);
@@ -648,9 +743,11 @@ export function useLiveKitVoiceRoom({
 
   return {
     voiceStatus,
+    micError,
     activeSpeakerIds: mergedSpeakerIds,
     audioPlaybackBlocked,
     unlockAudio,
+    enableMic,
     retryVoice,
     disconnectVoice,
   };

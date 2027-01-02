@@ -914,9 +914,11 @@ export default function App() {
   // Persistent LiveKit Voice Session at App root so minimizing ("حفظ الغرفة") NEVER cuts audio or mic!
   const {
     voiceStatus: sharedVoiceStatus,
+    micError: sharedMicError,
     activeSpeakerIds: sharedActiveSpeakerIds,
     audioPlaybackBlocked: sharedAudioBlocked,
     unlockAudio: sharedUnlockAudio,
+    enableMic: sharedEnableMic,
     retryVoice: sharedRetryVoice,
     disconnectVoice: sharedDisconnectVoice,
   } = useLiveKitVoiceRoom({
@@ -2834,9 +2836,11 @@ export default function App() {
             onSharedMutedChange={activeId === joinedRoomId ? setMyJoinedRoomMuted : undefined}
             sharedActiveSpeakerIds={activeId === joinedRoomId ? sharedActiveSpeakerIds : undefined}
             sharedUnlockAudio={activeId === joinedRoomId ? sharedUnlockAudio : undefined}
+            sharedEnableMic={activeId === joinedRoomId ? sharedEnableMic : undefined}
             sharedRetryVoice={activeId === joinedRoomId ? sharedRetryVoice : undefined}
             sharedDisconnectVoice={activeId === joinedRoomId ? sharedDisconnectVoice : undefined}
             sharedVoiceStatus={activeId === joinedRoomId ? sharedVoiceStatus : undefined}
+            sharedMicError={activeId === joinedRoomId ? sharedMicError : undefined}
             sharedAudioBlocked={activeId === joinedRoomId ? sharedAudioBlocked : undefined}
             onMinimize={() => handleMinimizeRoom(activeId)}
             onExit={() => handleExitRoom(activeId)}

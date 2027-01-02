@@ -30,6 +30,12 @@ const WESSAL_STORAGE_PREFIX =
   'https://firebasestorage.googleapis.com/v0/b/wisallive-ee1d3.firebasestorage.app/o/';
 
 export function resolveProxiedMediaUrl(rawUrl: string): string {
+  // Firebase Storage serves Access-Control-Allow-Origin: * with native Range streaming.
+  // Streaming directly avoids AI Studio preview proxy 302 redirects/stalls on large alpha MP4s.
+  return rawUrl;
+}
+
+function buildProxyFallbackUrl(rawUrl: string): string {
   if (rawUrl.startsWith(WESSAL_STORAGE_PREFIX)) {
     return resolveStorageProxyOrDirect(
       `/api/storage-media?url=${encodeURIComponent(rawUrl)}`,
@@ -1009,6 +1015,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
     setNeedsTapForSound(false);
 
     const proxiedUrl = resolveProxiedMediaUrl(url);
+    const proxyFallbackUrl = buildProxyFallbackUrl(url);
     const hasCachedLayoutDecision =
       isCachedNonAlpha(url) || Boolean(getCachedAlphaLayoutNormalized(url));
 
@@ -1435,9 +1442,12 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       if (cancelled) return;
       if (retryCount === 0) {
         retryCount++;
-        // Retry with CORS enabled against the direct Firebase Storage URL (supports Access-Control-Allow-Origin: *)
-        // so WebGL alpha compositing still hides the white/black matte completely!
-        const nextSrc = video.src !== url ? url : proxiedUrl;
+        // First retry: try proxy fallback (on same-origin web) if different from current src, else retry direct URL
+        const currentSrc = video.currentSrc || video.src;
+        const nextSrc =
+          proxyFallbackUrl !== url && currentSrc !== proxyFallbackUrl
+            ? proxyFallbackUrl
+            : url;
         video.crossOrigin = 'anonymous';
         video.src = nextSrc;
         video.load();
@@ -1446,17 +1456,20 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
       }
       if (retryCount === 1) {
         retryCount++;
-        const retrySrc = proxiedUrl.includes('?')
-          ? `${proxiedUrl}&r=1`
-          : `${proxiedUrl}?r=1`;
+        const retrySrc = url.includes('?') ? `${url}&r=1` : `${url}?r=1`;
         video.crossOrigin = 'anonymous';
         video.src = retrySrc;
         video.load();
         attemptVideoPlay();
         return;
       }
-      // Show clean fallbackImageUrl rather than ever exposing a raw side-by-side alpha matte video
+      // Never substitute a static gift icon for an MP4 alpha video gift.
       setStatus('error');
+      if (fullScreen && !loop) {
+        window.setTimeout(() => {
+          if (!cancelled) onEndedRef.current?.();
+        }, 120);
+      }
     };
 
     video.addEventListener('loadedmetadata', handleVideoReady);
@@ -1489,7 +1502,7 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         if (!cancelled && !startedSrc) {
           startWithSrc(proxiedUrl);
         }
-      }, 900);
+      }, 180);
       void resolveEncryptedOrStreamUrl(url, proxiedUrl, 'video/mp4', true).then((res) => {
         if (cancelled || startedSrc) return;
         startWithSrc(res.url);
@@ -1586,22 +1599,14 @@ export const AlphaVideoPlayer: React.FC<AlphaVideoPlayerProps> = ({
         }`}
       />
 
-      {/* Instant poster / fallback image so a sent gift is NEVER invisible on slow networks or restricted Safari */}
-      {fallbackImageUrl && (status === 'error' || (fullScreen && status === 'loading')) && (
-        <div
-          className={`pointer-events-none flex items-center justify-center ${
-            fullScreen ? 'absolute inset-0 p-6 bg-black/20' : 'w-full h-full'
-          }`}
-        >
+      {/* Optional static preview ONLY for non-fullscreen thumbnails — never show an icon as a full-screen video gift */}
+      {!fullScreen && fallbackImageUrl && status === 'error' && (
+        <div className="pointer-events-none flex items-center justify-center w-full h-full">
           <img
             src={fallbackImageUrl}
             alt={alt}
             referrerPolicy="no-referrer"
-            className={
-              status === 'error'
-                ? 'max-w-[82%] max-h-[72%] object-contain drop-shadow-[0_0_32px_rgba(255,215,0,0.65)] animate-gift-rise'
-                : 'max-w-[60%] max-h-[50%] object-contain opacity-85 drop-shadow-[0_0_24px_rgba(255,215,0,0.45)] animate-pulse'
-            }
+            className="max-w-full max-h-full object-contain"
           />
         </div>
       )}

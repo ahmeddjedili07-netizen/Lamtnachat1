@@ -281,9 +281,11 @@ interface VoiceRoomProps {
   onSharedMutedChange?: (muted: boolean) => void;
   sharedActiveSpeakerIds?: Set<string>;
   sharedUnlockAudio?: () => Promise<void>;
+  sharedEnableMic?: () => Promise<boolean>;
   sharedRetryVoice?: () => void;
   sharedDisconnectVoice?: () => Promise<void>;
   sharedVoiceStatus?: string;
+  sharedMicError?: 'denied' | 'not_found' | 'other' | null;
   sharedAudioBlocked?: boolean;
   onMinimize?: () => void;
   onExit: () => void;
@@ -334,9 +336,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   onSharedMutedChange,
   sharedActiveSpeakerIds,
   sharedUnlockAudio,
+  sharedEnableMic,
   sharedRetryVoice,
   sharedDisconnectVoice,
   sharedVoiceStatus,
+  sharedMicError,
   sharedAudioBlocked,
   onMinimize,
   onExit,
@@ -1188,9 +1192,11 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
   });
   const activeSpeakerIds = hasSharedVoice ? sharedActiveSpeakerIds : localVoice.activeSpeakerIds;
   const unlockAudio = sharedUnlockAudio ?? localVoice.unlockAudio;
+  const enableMic = sharedEnableMic ?? localVoice.enableMic;
   const retryVoice = sharedRetryVoice ?? localVoice.retryVoice;
   const disconnectVoice = sharedDisconnectVoice ?? localVoice.disconnectVoice;
   const effectiveVoiceStatus = hasSharedVoice ? sharedVoiceStatus : localVoice.voiceStatus;
+  const effectiveMicError = hasSharedVoice ? (sharedMicError ?? null) : localVoice.micError;
   const effectiveAudioBlocked = Boolean(hasSharedVoice ? sharedAudioBlocked : localVoice.audioPlaybackBlocked);
 
   // Real-time Kick / Blacklist enforcement: eject user immediately if added to /rooms/{roomId}/banned
@@ -2019,8 +2025,7 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
 
           const videoUrl = job.gift.kind === 'video' ? job.gift.url : undefined;
           const svgaUrl = job.gift.kind === 'svga' ? job.gift.url : undefined;
-          const imageUrl =
-            job.gift.kind === 'image' ? job.gift.url : job.gift.previewUrl;
+          const imageUrl = job.gift.kind === 'image' ? job.gift.url : undefined;
 
           if (isFirestoreRoom && profile.id) {
             if (job.tapNumber === 1) {
@@ -2165,8 +2170,8 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
       } else if (nextTapNumber === 1 || !activeGiftRef.current) {
         const videoUrl = session.gift.kind === 'video' ? session.gift.url : undefined;
         const svgaUrl = session.gift.kind === 'svga' ? session.gift.url : undefined;
-        const imageUrl =
-          session.gift.kind === 'image' ? session.gift.url : session.gift.previewUrl;
+        // Never attach the static card thumbnail as imageUrl for video/SVGA gifts
+        const imageUrl = session.gift.kind === 'image' ? session.gift.url : undefined;
 
         setMessages((prev) => [
           ...prev.slice(-100),
@@ -2577,7 +2582,6 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
                 muted={!roomState.giftSounds}
                 fullScreen
                 hideLoader
-                fallbackImageUrl={activeGift.imageUrl || undefined}
                 maxWidth={720}
                 onEnded={finishActiveGift}
                 className="w-full h-full"
@@ -2823,6 +2827,20 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
             >
               <Volume2 className="w-3.5 h-3.5 shrink-0" />
               <span>اضغط لتفعيل الصوت</span>
+            </button>
+          )}
+          {!effectiveAudioBlocked && effectiveVoiceStatus === 'connected' && effectiveMicError === 'denied' && mySeatNumber > 0 && !myMuted && (
+            <button
+              type="button"
+              onClick={() => {
+                void enableMic().then((ok) => {
+                  if (ok) onToast('تم تفعيل الميكروفون بنجاح');
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/95 hover:bg-amber-400 border border-[#FEF08A] text-[11px] font-extrabold text-[#1A0C2B] shadow-[0_0_16px_rgba(245,158,11,0.55)] cursor-pointer animate-pulse"
+            >
+              <Mic className="w-3.5 h-3.5 shrink-0" />
+              <span>اضغط لتفعيل المايك</span>
             </button>
           )}
           {!effectiveAudioBlocked && effectiveVoiceStatus === 'error' && (
@@ -3157,9 +3175,20 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
           <button
             type="button"
             onClick={() => {
-              void unlockAudio();
+              // If user is already seated & unmuted but mic permission was blocked, retry mic activation directly inside the tap gesture
+              if (mySeatNumber > 0 && !myMuted && effectiveMicError === 'denied') {
+                void enableMic().then((ok) => {
+                  if (ok) onToast('تم تفعيل الميكروفون بنجاح');
+                });
+                return;
+              }
               const nextMuted = !myMuted;
               setMyMuted(nextMuted);
+              if (!nextMuted && mySeatNumber > 0) {
+                void enableMic();
+              } else {
+                void unlockAudio();
+              }
               if (isFirestoreRoom && mySeatNumber > 0) {
                 void updateRoomSeatStateInFirestore(roomId, mySeatNumber, { muted: nextMuted });
               }
@@ -3169,7 +3198,9 @@ export const VoiceRoomScreen: React.FC<VoiceRoomProps> = ({
             className={`w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center border cursor-pointer shrink-0 ${
               myMuted
                 ? 'bg-rose-600/80 border-rose-300/60 text-white'
-                : 'bg-black/45 border-white/20 text-white hover:bg-black/65'
+                : effectiveMicError === 'denied' && mySeatNumber > 0
+                  ? 'bg-amber-500/85 border-[#FEF08A] text-[#1A0C2B] animate-pulse'
+                  : 'bg-black/45 border-white/20 text-white hover:bg-black/65'
             }`}
           >
             {myMuted ? <MicOff className="w-4 h-4 sm:w-5 sm:h-5" /> : <Mic className="w-4 h-4 sm:w-5 sm:h-5" />}
